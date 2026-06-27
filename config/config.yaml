@@ -1,0 +1,46 @@
+training:
+  scheduler_type: none   # none|step|plateau
+  scheduler_step_size: 10
+  scheduler_gamma: 0.1
+  early_stopping_patience: 5
+  early_stopping_min_delta: 0.0001
+  seed: 42
+# config.yaml 示例
+train_pkl_path: ./pkl_handle/train.pkl
+png_path: ./png
+model_path: ./models
+batch_size: 32
+epoch: 5       #训练周期，数据越大，训练时间越长，机器性能好的话可以设置的大一点
+api: auto       # 数据源: auto(自动fallback), tencent, akshare
+days_before: 1 #获取多少天之前的数据，0代表当天九点半，1代表昨天早上九点半 之后的数据,注意一定要跳过节假日，否则会出错
+time_interval: 5 #只能取5,15,30,60  代表：5分钟，15分钟.......间隔的股票数据，若取5则预测5分钟后的数据，取1则获取1分钟之后的数据，时间间隔越短需要机器性能越强，否则还没预测到数据，就已经过了时间
+stock_code: 603777
+features:
+  target_mode: log_return
+  return_kind: log
+  return_lag: 1
+  difference_order: 1
+  price_columns: ["close", "open"]
+  difference_columns: ["close", "pct_change"]
+  volatility_columns: ["pct_change", "change", "vol"]
+  sliding_windows:
+    - size: 5
+      stride: 1
+      agg: mean
+    - size: 20
+      stride: 5
+      agg: std
+  external_sources:
+    - name: macro
+      path: ./config/external/macro_sample.csv
+      join_on: trade_date
+      forward_fill: true
+      weight: 1.0
+      domain: macro
+  multi_stock: true
+  window_ensemble_ops: ["mean", "std"]
+  align_holiday: true
+  enable_direction_label: true
+  enable_symbol_normalization: false  # 禁用符号级归一化，避免重复标准化
+  use_symbol_embedding: true
+  symbol_embedding_dim: 16

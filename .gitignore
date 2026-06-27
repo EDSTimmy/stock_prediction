@@ -1,0 +1,43 @@
+# === 产出物（每次运行生成，不入库） ===
+models/
+output/
+pkl_handle/
+png/
+stock_handle/
+stock_data/
+
+# === 原始行情数据（体积大，不入库） ===
+stock_daily/*.csv
+# 保留目录结构
+!stock_daily/.gitkeep
+
+# === Python ===
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# === 环境 ===
+.env
+.venv/
+venv/
+*.conda/
+
+# === IDE ===
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# === 系统文件 ===
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# === 临时文件 ===
+*.log
+loss.txt
+test_codes.txt

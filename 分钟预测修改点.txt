@@ -1,0 +1,48 @@
+python scripts/getdata.py --api akshare --adjust qfq --code 600377
+python scripts/data_preprocess.py --pklname train.pkl
+
+python scripts/train.py --mode train --model ptft_vssm --pkl 1 --epoch 2
+python scripts/predict.py --model ptft_vssm --test_code 600377
+
+
+ak.stock_zh_a_hist(symbol='600377',start_date='20251224',end_date='20251226',adjust='')
+日期    	股票代码     开盘     收盘     最高     最低    成交量          成交额    振幅   涨跌幅   涨跌额   换手率
+2025-12-24  600377  	12.00  	  12.03    12.03   11.93     79119         94786225.0  0.83  0.25      0.03     0.21
+
+
+ak.stock_zh_a_hist_min_em(symbol="600377",start_date='2025-12-25 09:00:00',end_date='2025-12-26 15:00:00',period='5',adjust='')
+时间     			  开盘     收盘     最高     最低   涨跌幅   涨跌额   成交量        成交额    振幅   换手率
+2025-12-25 09:35:00  12.02    12.06    12.07    12.01    0.25     0.03    4608         5546467.0  0.50    0.01
+
+
+从改日期到改时间需要改的py代码：
+1、src中common.py中 import_csv 函数中%Y%m%d改成%Y%m%d %H%M%S，因为这里导入数据需要涉及到分钟
+2、src中getdata.py中get_stock_data 函数中 if config.api == "akshare": 分支下 with lock代码块里要新增开始时间和结束时间 
+	end_date = (datetime.datetime.now() + datetime.timedelta(days=0)).strftime("%Y-%m-%d 15:00:00")
+	start_date = (datetime.datetime.now() + datetime.timedelta(days=datediff)).strftime("%Y-%m-%d 09:00:00")
+	其中datediff=-1，可以配置成-2，-3，代表获取前天之后和3天之前后面的数据
+	df赋值也要变：df = ak.stock_zh_a_hist_min_em(symbol=code,start_date=start_date,end_date=end_date,period='5',adjust='')，其中5代表5分钟，可以配置出去
+	上面这行代码下新增：df["ts_code"] = code，因为返回的数据里没有股票代码
+	df.columns 的赋值代码也要变：
+	df.columns = [
+					"trade_date",   
+					"open",         
+					"close",        
+					"high",         
+					"low",          
+					"pct_change",   
+					"change",       
+					"vol",          
+					"amount",       
+					"amplitude",    
+					"exchange_rate",
+					"ts_code"       
+				]
+	下面三行都要注释：
+		#columns = list(df.columns)
+		#columns[0], columns[1] = columns[1], columns[0]
+		#df = df[columns]
+	这三行下面的下面这句：df["trade_date"] = pd.to_datetime(df["trade_date"]).dt.strftime("%Y%m%d")	 日期格式改成：%Y%m%d %H%M%S
+3、src中predict.py中predict函数中 date_obj = lastdate + timedelta(days=1) 改成 date_obj = lastdate + timedelta(minutes=5)	
+4、src中train.py中predict函数中date_obj = lastdate + timedelta(days=1) 也改成minutes=5
+		if args.api in ("akshare", "yfinance") 分支下predict_data['Date'] = predict_data['Date'].dt.strftime('%Y%m%d')的日期格式改成%Y%m%d %H%M%S
