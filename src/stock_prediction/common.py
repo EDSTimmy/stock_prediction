@@ -1,6 +1,8 @@
 import re
 import queue
 import copy
+import threading
+import multiprocessing
 import matplotlib as mpl
 import pandas as pd
 import mplfinance as mpf
@@ -14,6 +16,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional, Tuple
 from torchvision.models import resnet101  # unused placeholder import
+from transformers import (
+    BertModel, BertPreTrainedModel, BertTokenizer,
+)
 
 from .models.lstm_basic import LSTM
 from .models.transformer_classic import TransformerModel
@@ -32,10 +37,40 @@ if str(src_dir) not in sys.path:
 
 
 try:
-    from .init import *
+    from .init import (
+        # 常量
+        SEQ_LEN, INPUT_DIMENSION, OUTPUT_DIMENSION, TQDM_NCOLS, BATCH_SIZE,
+        # 列表/字典
+        mean_list, std_list, saved_mean_list, saved_std_list,
+        test_mean_list, test_std_list,
+        name_list, use_list, show_list, symbol_norm_map, loss_list,
+        # 路径
+        train_path, test_path, daily_path, bert_data_path, pkl_path,
+        train_pkl_path, png_path, handle_path,
+        # 对象
+        device, data_queue, csv_queue, df_queue, symbol, cnname,
+        NoneDataFrame, checkpoint, safe_save,
+        # 队列
+        stock_data_queue, stock_list_queue, test_queue,
+        # 库别名
+        pd, np, torch, nn, time, queue, os, glob, dill, tqdm,
+        DataLoader, Dataset,
+    )
     from . import target
 except ImportError:
-    from stock_prediction.init import *
+    from stock_prediction.init import (
+        SEQ_LEN, INPUT_DIMENSION, OUTPUT_DIMENSION, TQDM_NCOLS, BATCH_SIZE,
+        mean_list, std_list, saved_mean_list, saved_std_list,
+        test_mean_list, test_std_list,
+        name_list, use_list, show_list, symbol_norm_map, loss_list,
+        train_path, test_path, daily_path, bert_data_path, pkl_path,
+        train_pkl_path, png_path, handle_path,
+        device, data_queue, csv_queue, df_queue, symbol, cnname,
+        NoneDataFrame, checkpoint, safe_save,
+        stock_data_queue, stock_list_queue, test_queue,
+        pd, np, torch, nn, time, queue, os, glob, dill, tqdm,
+        DataLoader, Dataset,
+    )
     import stock_prediction.target as target
 
 
@@ -89,6 +124,8 @@ class CustomSchedule(object):
         self.optimizer = optimizer
 
     def step(self):
+        if self.optimizer is None:
+            return 0.0
         arg1 = self.steps ** -0.5
         arg2 = self.steps * (self.warmup_steps ** -1.5)
         self.steps += 1.0
@@ -504,7 +541,7 @@ class stock_queue_dataset(Dataset):
             return None
 
     def load_data(self):
-        if self.data_queue.empty():
+        if self.data_queue is None or self.data_queue.empty():
             return None
         else:
             try:
@@ -552,21 +589,19 @@ class stock_queue_dataset(Dataset):
                 if np.isnan(col_data).any() or np.isinf(col_data).any():
                     col_data = np.nan_to_num(col_data, nan=0.0, posinf=0.0, neginf=0.0)
                     data[:, i] = col_data
-                
+
                 mean_val = np.mean(col_data)
                 std_val = np.std(col_data)
-                
 
                 if np.isnan(mean_val) or np.isinf(mean_val):
                     mean_val = 0.0
                 if np.isnan(std_val) or np.isinf(std_val) or std_val < 1e-8:
                     std_val = 1.0
-                
+
                 mean_list.append(mean_val)
                 std_list.append(std_val)
                 data[:, i] = (col_data - mean_val) / (std_val + 1e-8)
-            
-            # 保存稳定副本用于模型保存（只在第一次或列表为空时更新）
+
             if not saved_mean_list or not saved_std_list:
                 saved_mean_list = mean_list.copy()
                 saved_std_list = std_list.copy()
@@ -595,15 +630,15 @@ class stock_queue_dataset(Dataset):
                     if np.isnan(col_data).any() or np.isinf(col_data).any():
                         col_data = np.nan_to_num(col_data, nan=0.0, posinf=0.0, neginf=0.0)
                         data[:, i] = col_data
-                    
+
                     mean_val = np.mean(col_data)
                     std_val = np.std(col_data)
-                    
+
                     if np.isnan(mean_val) or np.isinf(mean_val):
                         mean_val = 0.0
                     if np.isnan(std_val) or np.isinf(std_val) or std_val < 1e-8:
                         std_val = 1.0
-                    
+
                     test_mean_list.append(mean_val)
                     test_std_list.append(std_val)
                     data[:, i] = (col_data - mean_val) / (std_val + 1e-8)
@@ -659,7 +694,7 @@ class stock_queue_dataset(Dataset):
         return _value, _label
 
     def process_data(self):
-        if self.data_queue.empty():
+        if self.data_queue is None or self.data_queue.empty():
             return None
 
         for _ in range(self.buffer_size):
@@ -1001,7 +1036,7 @@ def cross_entropy(pred, target):
 def custom_collate(batch):
     batch = list(filter(lambda x: x[0] is not None, batch))
     if len(batch) > 0:
-        return torch.utils.data.dataloader.default_collate(batch)
+        return torch.utils.data.default_collate(batch)  # type: ignore[attr-defined]
     else:
         return None
 
@@ -1063,6 +1098,8 @@ def save_model(model, optimizer, save_path, best_model=False, predict_days=0):
                 return None, None
             df = _pd.concat(items, ignore_index=True)
             df = normalize_date_column(df)
+            if df is None:
+                return None, None
             feat_df = df.drop(columns=['ts_code', 'Date'], errors='ignore')
             feat_df = feat_df.fillna(feat_df.median(numeric_only=True))
             X = feat_df.values
@@ -1133,10 +1170,13 @@ def save_model(model, optimizer, save_path, best_model=False, predict_days=0):
                         if not sym or sym in symbol_norm_map:
                             continue
                         frame = normalize_date_column(item.copy())
+                        if frame is None:
+                            continue
                         try:
                             transformed = feature_engineer.transform(frame)
                         except Exception:
                             transformed = frame
+                        transformed = transformed or frame
                         numeric = (
                             transformed.select_dtypes(include=[_np.number])
                             .drop(columns=['_symbol_index', 'ts_code'], errors='ignore')
@@ -1242,7 +1282,7 @@ def deep_copy_queue(q):
 def ensure_queue_compatibility(q_obj):
     """Fill missing attributes on legacy serialized queue.Queue objects so they remain usable on newer Python versions."""
     if isinstance(q_obj, queue.Queue) and not hasattr(q_obj, "is_shutdown"):
-        q_obj.is_shutdown = False
+        setattr(q_obj, "is_shutdown", False)
     return q_obj
 
 
@@ -1355,7 +1395,7 @@ def plot_feature_comparison(symbol, model_name, feature, history_series, predict
             label="Forecast",
         )
 
-    display_name = PLOT_FEATURE_LABELS.get(feature, feature)
+    display_name = str(PLOT_FEATURE_LABELS.get(feature, feature))
     ax.set_title(f"{symbol} {display_name} Actual vs Forecast")
     ax.set_xlabel("Date")
     ax.set_ylabel(display_name)
@@ -1418,3 +1458,42 @@ def compare_tensor(original, target):
         else:
             result[index] = -1
     return result
+
+
+# ===== common.py __all__ 显式导出（供 Pyright/Pylance 解析野卡导入） =====
+# 注意：init.py 的符号通过 'from .init import *' 在这里重新导出，
+# init.py 已有自己的 __all__，Pylance 会自动合并两层。
+__all__ = [
+    # --- common.py 自身定义的函数 ---
+    "canonical_symbol",
+    "record_symbol_norm",
+    "is_number",
+    "data_wash",
+    "import_csv",
+    "load_data",
+    "custom_collate",
+    "deep_copy_queue",
+    "ensure_queue_compatibility",
+    "pad_input",
+    "normalize_date_column",
+    "plot_feature_comparison",
+    "generate_dates",
+    "compare_tensor",
+    # --- common.py 自身定义的类 ---
+    "DataLoaderX",
+    "CustomSchedule",
+    "BertForSequenceClassification",
+    "BertDataSet",
+    "Bert_Model",
+    "TextDataset",
+    "Stock_Data",
+    "stock_queue_dataset",
+    # --- common.py 自身定义的常量 ---
+    "PLOT_FEATURE_COLUMNS",
+    "PLOT_FEATURE_LABELS",
+    "feature_engineer",
+    "config",
+    "train_pkl_path",
+    "png_path",
+    "model_path",
+]

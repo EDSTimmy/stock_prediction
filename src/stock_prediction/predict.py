@@ -53,11 +53,47 @@ from stock_prediction.diagnostics import (
     apply_bias_corrections_to_dataframe,
 )
 
-# 尝试导入common模块（可能有本地和项目两种导入方式）
+# 尝试导入common模块（显式导入，替代野卡导入以支持 Pylance 类型检查）
 try:
-    from .common import *
+    from .common import (
+        # 函数
+        canonical_symbol, record_symbol_norm, deep_copy_queue,
+        pad_input, custom_collate, normalize_date_column,
+        ensure_queue_compatibility, plot_feature_comparison,
+        load_data,
+        # 类
+        Stock_Data, stock_queue_dataset, DataLoaderX,
+        # 常量
+        PLOT_FEATURE_COLUMNS, feature_engineer,
+    )
+    from .init import (
+        # 维度/超参常量
+        INPUT_DIMENSION, OUTPUT_DIMENSION, SEQ_LEN, BATCH_SIZE,
+        NHEAD, D_MODEL, NUM_WORKERS, TQDM_NCOLS, BUFFER_SIZE,
+        # 列表
+        mean_list, std_list, show_list, name_list, use_list,
+        saved_mean_list, saved_std_list, test_mean_list, test_std_list,
+        # 其他
+        symbol_norm_map, symbol, device, data_queue, pd, np,
+        torch, nn, tqdm, dill, time, copy, queue, os,
+    )
 except ImportError:
-    from stock_prediction.common import *
+    from stock_prediction.common import (
+        canonical_symbol, record_symbol_norm, deep_copy_queue,
+        pad_input, custom_collate, normalize_date_column,
+        ensure_queue_compatibility, plot_feature_comparison,
+        load_data,
+        Stock_Data, stock_queue_dataset, DataLoaderX,
+        PLOT_FEATURE_COLUMNS, feature_engineer,
+    )
+    from stock_prediction.init import (
+        INPUT_DIMENSION, OUTPUT_DIMENSION, SEQ_LEN, BATCH_SIZE,
+        NHEAD, D_MODEL, NUM_WORKERS, TQDM_NCOLS, BUFFER_SIZE,
+        mean_list, std_list, show_list, name_list, use_list,
+        saved_mean_list, saved_std_list, test_mean_list, test_std_list,
+        symbol_norm_map, symbol, device, data_queue, pd, np,
+        torch, nn, tqdm, dill, time, copy, queue, os,
+    )
 
 # 加载应用程序配置
 from stock_prediction.app_config import AppConfig
@@ -100,10 +136,10 @@ class DefaultArgs:
 
 
 # 全局变量初始化
-model_mode: str | None = None
+model_mode: str = "HYBRID"
 model: nn.Module | None = None
 test_model: nn.Module | None = None
-save_path: str | None = None
+save_path: str = ""
 current_norm_symbol: str | None = None
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 PKL = True
@@ -386,6 +422,8 @@ def _init_models(target_symbol: str | None) -> None:
 def test(dataset, testmodel=None, dataloader_mode=0, symbol_index=None, norm_symbol=None):
     """测试/推理函数"""
     global test_model
+    _tm = testmodel or test_model
+    assert _tm is not None, "test_model not initialized"
     predict_list: list[torch.Tensor] = []
     accuracy_list: list[float] = []
     symbol_key = canonical_symbol(norm_symbol or current_norm_symbol or getattr(args, "test_code", ""))
@@ -423,6 +461,7 @@ def test(dataset, testmodel=None, dataloader_mode=0, symbol_index=None, norm_sym
 
     # 如果没有传入测试模型，则从磁盘加载
     if testmodel is None:
+        assert test_model is not None, "test_model must be initialized by _init_models()"
         predict_days = int(args.predict_days)
         print("args.predict_days : "+str(args.predict_days))
         ckpt_prefix = f"{save_path}_out{OUTPUT_DIMENSION}_time{SEQ_LEN}"
@@ -511,7 +550,8 @@ def test(dataset, testmodel=None, dataloader_mode=0, symbol_index=None, norm_sym
     else:
         test_model = testmodel
 
-    # 推理过程
+    # 推理过程（此时 test_model 一定非 None）
+    assert test_model is not None, "test_model must be initialized"
     test_model.eval()
     criterion = nn.MSELoss()
     device_target = device if args.test_gpu == 1 else torch.device("cpu")
@@ -596,12 +636,12 @@ def predict(test_codes):
         # 使用PKL模式（预处理的pickle文件）
         print(f"[LOG] Using PKL mode, loading from {train_pkl_path}")
         with open(train_pkl_path, 'rb') as f:
-            data_queue = ensure_queue_compatibility(dill.load(f))
+            _pkl_queue = ensure_queue_compatibility(dill.load(f))
         data = None
         
         # 关键部分：在队列中查找目标股票代码的数据
-        while not data_queue.empty():
-            item = data_queue.get()
+        while not _pkl_queue.empty():
+            item = _pkl_queue.get()
             # 将ts_code格式化为6位字符串进行比较
             print(f"[LOG] Checking ts_code in pkl: {str(item['ts_code'].iloc[0]).zfill(6)}")
             if str(item['ts_code'].iloc[0]).zfill(6) == str(test_codes[0]):
@@ -621,8 +661,12 @@ def predict(test_codes):
 
     # 数据预处理
     data = normalize_date_column(data)
+    assert data is not None, "normalize_date_column returned None"
     predict_data = normalize_date_column(copy.deepcopy(data))
+    assert predict_data is not None, "predict_data is None"
     spliced_data = normalize_date_column(copy.deepcopy(data))
+    assert spliced_data is not None, "spliced_data is None"
+    _spliced = spliced_data  # 类型收窄辅助变量，避免 Pylance 误报 None
     print(f"[LOG] predict_data.columns: {list(predict_data.columns)}")
     print(f"[LOG] predict_data.shape: {predict_data.shape}")
 
@@ -680,21 +724,21 @@ def predict(test_codes):
             new_row = [test_codes[0], date_obj]
             if rows:
                 new_row.extend(rows[0])
-            while len(new_row) < len(spliced_data.columns):
+            while len(new_row) < len(_spliced.columns):
                 new_row.append(0.0)
-            new_row = new_row[:len(spliced_data.columns)]
+            new_row = new_row[:len(_spliced.columns)]
             
             # 创建新的DataFrame并添加到预测数据中
-            new_df = pd.DataFrame([new_row], columns=spliced_data.columns)
+            new_df = pd.DataFrame([new_row], columns=_spliced.columns)
             predicted_rows.append(new_df.iloc[0].to_dict())
-            predict_data = pd.concat([new_df, spliced_data], ignore_index=True)
+            predict_data = pd.concat([new_df, _spliced], ignore_index=True)
             spliced_data = normalize_date_column(copy.deepcopy(predict_data))
             predict_data['Date'] = pd.to_datetime(predict_data['Date'])
             pbar.update(1)
         pbar.close()
 
         # 后续的图表渲染、指标计算等代码...
-        full_df = spliced_data.copy()
+        full_df = _spliced.copy()
         full_df['Date'] = pd.to_datetime(full_df['Date'])
         predicted_df = pd.DataFrame(predicted_rows)
         if not predicted_df.empty:
@@ -768,6 +812,7 @@ def predict(test_codes):
         # 区间预测模式
         print("in else")
         normalized_predict = normalize_date_column(predict_data)
+        assert normalized_predict is not None, "normalized_predict is None"
         feature_frame = normalized_predict.drop(columns=['ts_code', 'Date']).copy()
         feature_frame = feature_frame.fillna(feature_frame.median(numeric_only=True))
         
@@ -790,7 +835,11 @@ def predict(test_codes):
         rename_map = {"open": "Open", "high": "High", "low": "Low", "close": "Close"}
         pred_columns = [rename_map.get(name, name.title()) for name in selected_features]
         pred_df = pd.DataFrame(predictions, columns=pred_columns)
-        actual_df = normalize_date_column(predict_data).head(len(pred_df))
+        actual_df = normalize_date_column(predict_data)
+        if actual_df is None:
+            print("[LOG] actual_df is None, aborting plot")
+            return predict_list
+        actual_df = actual_df.head(len(pred_df))
         actual_df['Date'] = pd.to_datetime(actual_df['Date'])
         pred_df['Date'] = actual_df['Date'].iloc[:len(pred_df)].values
 

@@ -11,7 +11,8 @@ import time
 import glob
 import numpy as np
 import dill
-from torch.amp import autocast, GradScaler
+from torch.amp.autocast_mode import autocast
+from torch.amp.grad_scaler import GradScaler
 from torch.utils.data import Dataset, DataLoader
 from tqdm import tqdm
 from transformers import BertModel,BertPreTrainedModel,BertForSequenceClassification,BertTokenizer,AutoTokenizer,AutoModelForSequenceClassification
@@ -98,6 +99,36 @@ from .config import (
 )
 
 cnname = ""
+
+# ========== __all__ 显式导出（供 Pyright/Pylance 解析野卡导入） ==========
+__all__ = [
+    # 常量
+    "TRAIN_WEIGHT", "SEQ_LEN", "LEARNING_RATE", "WEIGHT_DECAY",
+    "BATCH_SIZE", "EPOCH", "SAVE_NUM_ITER", "SAVE_NUM_EPOCH",
+    "TEST_NUM", "SAVE_INTERVAL", "TEST_INTERVAL",
+    "OUTPUT_DIMENSION", "INPUT_DIMENSION", "TQDM_NCOLS",
+    "NUM_WORKERS", "PKL", "BUFFER_SIZE", "D_MODEL", "NHEAD",
+    "WARMUP_STEPS", "checkpoint", "symbol",
+    # 列表/字典
+    "loss_list", "data_list", "mean_list", "std_list",
+    "test_mean_list", "test_std_list", "saved_mean_list", "saved_std_list",
+    "name_list", "use_list", "show_list", "symbol_norm_map",
+    "safe_save",
+    # 队列
+    "data_queue", "test_queue", "stock_data_queue",
+    "stock_list_queue", "csv_queue", "df_queue",
+    # 其他对象
+    "NoneDataFrame", "device", "cnname",
+    # 路径（从 config 导入）
+    "config", "root_path", "train_path", "test_path",
+    "train_pkl_path", "png_path", "daily_path", "handle_path",
+    "pkl_path", "bert_data_path", "data_path",
+    "lstm_path", "transformer_path", "cnnlstm_path",
+    # 常用标准库
+    "pd", "np", "torch", "nn", "optim", "time", "glob", "dill",
+    "tqdm", "threading", "copy", "queue", "os",
+    "autocast", "GradScaler", "Dataset", "DataLoader",
+]
 for item in symbol.split("."):
     cnname += item
 save_path = config.get_model_path("LSTM", symbol)

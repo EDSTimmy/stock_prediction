@@ -194,7 +194,7 @@ class TemporalHybridNet(nn.Module):
         self._gating_temperature_param = nn.Parameter(torch.tensor(0.0))
 
         self.last_attention_weights: Optional[torch.Tensor] = None
-        self.last_details: Dict[str, torch.Tensor] = {}
+        self.last_details: dict = {}  # dict[str, torch.Tensor] 太窄，分支输出可能含嵌套 dict
 
     # ------------------------------------------------------------------ #
     # Forward
