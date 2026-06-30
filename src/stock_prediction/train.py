@@ -43,11 +43,53 @@ from stock_prediction.diagnostics import (  # 诊断工具
     apply_bias_corrections_to_dataframe,
 )
 
-# 导入共享工具模块（尝试相对导入，失败则绝对导入）
+# 导入共享工具模块（显式导入）
 try:
-    from .common import *
+    from .common import (
+        canonical_symbol, record_symbol_norm, deep_copy_queue,
+        pad_input, custom_collate, normalize_date_column,
+        ensure_queue_compatibility, plot_feature_comparison,
+        load_data, save_model, thread_save_model, cross_entropy,
+        Stock_Data, stock_queue_dataset, DataLoaderX,
+        CustomSchedule, import_csv, add_target,
+        PLOT_FEATURE_COLUMNS, feature_engineer,
+    )
+    from .init import (
+        INPUT_DIMENSION, OUTPUT_DIMENSION, SEQ_LEN, BATCH_SIZE,
+        NHEAD, D_MODEL, NUM_WORKERS, TQDM_NCOLS, BUFFER_SIZE,
+        LEARNING_RATE, WEIGHT_DECAY, EPOCH, WARMUP_STEPS,
+        mean_list, std_list, show_list, name_list, use_list,
+        saved_mean_list, saved_std_list, test_mean_list, test_std_list,
+        symbol_norm_map, symbol, device, data_queue, pd, np,
+        torch, nn, optim, tqdm, dill, time, copy, queue, os, glob,
+        NoneDataFrame, checkpoint, safe_save,
+        train_path, test_path, daily_path, pkl_path, handle_path,
+        stock_data_queue, stock_list_queue, test_queue, csv_queue, df_queue,
+        loss_list, data_list,
+    )
 except ImportError:
-    from stock_prediction.common import *
+    from stock_prediction.common import (
+        canonical_symbol, record_symbol_norm, deep_copy_queue,
+        pad_input, custom_collate, normalize_date_column,
+        ensure_queue_compatibility, plot_feature_comparison,
+        load_data, save_model, thread_save_model, cross_entropy,
+        Stock_Data, stock_queue_dataset, DataLoaderX,
+        CustomSchedule, import_csv, add_target,
+        PLOT_FEATURE_COLUMNS, feature_engineer,
+    )
+    from stock_prediction.init import (
+        INPUT_DIMENSION, OUTPUT_DIMENSION, SEQ_LEN, BATCH_SIZE,
+        NHEAD, D_MODEL, NUM_WORKERS, TQDM_NCOLS, BUFFER_SIZE,
+        LEARNING_RATE, WEIGHT_DECAY, EPOCH, WARMUP_STEPS,
+        mean_list, std_list, show_list, name_list, use_list,
+        saved_mean_list, saved_std_list, test_mean_list, test_std_list,
+        symbol_norm_map, symbol, device, data_queue, pd, np,
+        torch, nn, optim, tqdm, dill, time, copy, queue, os, glob,
+        NoneDataFrame, checkpoint, safe_save,
+        train_path, test_path, daily_path, pkl_path, handle_path,
+        stock_data_queue, stock_list_queue, test_queue, csv_queue, df_queue,
+        loss_list, data_list,
+    )
 
 # 加载应用程序配置
 from stock_prediction.app_config import AppConfig
