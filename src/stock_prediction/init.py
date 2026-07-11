@@ -18,7 +18,7 @@ from tqdm import tqdm
 from transformers import BertModel,BertPreTrainedModel,BertForSequenceClassification,BertTokenizer,AutoTokenizer,AutoModelForSequenceClassification
 
 TRAIN_WEIGHT=0.9
-SEQ_LEN=30  # 30（1分钟线用30根bar覆盖30分钟）
+SEQ_LEN=5  # 5（5分钟线用5根bar覆盖25分钟）
 LEARNING_RATE=0.00001   # 设定学习率
 WEIGHT_DECAY=0.05   # 防止过拟合
 BATCH_SIZE=8

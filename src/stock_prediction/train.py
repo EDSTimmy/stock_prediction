@@ -58,6 +58,7 @@ try:
         INPUT_DIMENSION, OUTPUT_DIMENSION, SEQ_LEN, BATCH_SIZE,
         NHEAD, D_MODEL, NUM_WORKERS, TQDM_NCOLS, BUFFER_SIZE,
         LEARNING_RATE, WEIGHT_DECAY, EPOCH, WARMUP_STEPS,
+        SAVE_INTERVAL, SAVE_NUM_ITER, SAVE_NUM_EPOCH,
         mean_list, std_list, show_list, name_list, use_list,
         saved_mean_list, saved_std_list, test_mean_list, test_std_list,
         symbol_norm_map, symbol, device, data_queue, pd, np,
@@ -65,7 +66,7 @@ try:
         NoneDataFrame, checkpoint, safe_save,
         train_path, test_path, daily_path, pkl_path, handle_path,
         stock_data_queue, stock_list_queue, test_queue, csv_queue, df_queue,
-        loss_list, data_list,
+        loss_list, data_list, DataLoader, Dataset,
     )
 except ImportError:
     from stock_prediction.common import (
@@ -81,6 +82,7 @@ except ImportError:
         INPUT_DIMENSION, OUTPUT_DIMENSION, SEQ_LEN, BATCH_SIZE,
         NHEAD, D_MODEL, NUM_WORKERS, TQDM_NCOLS, BUFFER_SIZE,
         LEARNING_RATE, WEIGHT_DECAY, EPOCH, WARMUP_STEPS,
+        SAVE_INTERVAL, SAVE_NUM_ITER, SAVE_NUM_EPOCH,
         mean_list, std_list, show_list, name_list, use_list,
         saved_mean_list, saved_std_list, test_mean_list, test_std_list,
         symbol_norm_map, symbol, device, data_queue, pd, np,
@@ -88,7 +90,7 @@ except ImportError:
         NoneDataFrame, checkpoint, safe_save,
         train_path, test_path, daily_path, pkl_path, handle_path,
         stock_data_queue, stock_list_queue, test_queue, csv_queue, df_queue,
-        loss_list, data_list,
+        loss_list, data_list, DataLoader, Dataset,
     )
 
 # 加载应用程序配置
@@ -1374,7 +1376,7 @@ def main():
         model._init_args = dict(input_dim=INPUT_DIMENSION)  # 保存初始化参数
         test_model = LSTM(input_dim=INPUT_DIMENSION)
         test_model._init_args = dict(input_dim=INPUT_DIMENSION)
-        save_path = lstm_path
+        save_path = str(config.get_model_path("LSTM", symbol))
         criterion = nn.MSELoss()
     elif model_mode == "ATTENTION_LSTM":
         model = AttentionLSTM(input_dim=INPUT_DIMENSION, hidden_dim=128, num_layers=2, output_dim=OUTPUT_DIMENSION)
@@ -1704,7 +1706,7 @@ def main():
         model._init_args = dict(input_dim=INPUT_DIMENSION, num_classes=OUTPUT_DIMENSION, predict_days=abs(int(args.predict_days)))
         test_model = CNNLSTM(input_dim=INPUT_DIMENSION, num_classes=OUTPUT_DIMENSION, predict_days=abs(int(args.predict_days)))
         test_model._init_args = dict(input_dim=INPUT_DIMENSION, num_classes=OUTPUT_DIMENSION, predict_days=abs(int(args.predict_days)))
-        save_path = cnnlstm_path
+        save_path = str(config.get_model_path("CNNLSTM", symbol))
         criterion = nn.MSELoss()
     else:
         print(f"No such model: {model_mode}")

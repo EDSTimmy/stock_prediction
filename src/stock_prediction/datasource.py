@@ -181,8 +181,7 @@ class TencentSource(DataSource):
         symbol = f"{market}{code_str}"
 
         # 腾讯 API 返回最近 N 根 bar，不按日期范围过滤
-        # 先拉取 320 根（覆盖约 2-3 个交易日）
-        url = f"https://ifzq.gtimg.cn/appstock/app/kline/mkline?param={symbol},{period_key},,320"
+        url = f"https://ifzq.gtimg.cn/appstock/app/kline/mkline?param={symbol},{period_key},,800"
 
         try:
             resp = self._http.request("GET", url)

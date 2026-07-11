@@ -332,23 +332,38 @@ def _init_models(target_symbol: str | None) -> None:
         save_path = config.get_model_path("TRANSFORMER", model_path_symbol)
     elif model_mode == "HYBRID":
         hybrid_steps = abs(int(args.predict_days)) if int(args.predict_days) > 0 else 1
-        model = TemporalHybridNet(
-            input_dim=INPUT_DIMENSION,
-            output_dim=OUTPUT_DIMENSION,
-            predict_steps=hybrid_steps,
-            use_symbol_embedding=SYMBOL_EMBED_ENABLED,
-            symbol_embedding_dim=SYMBOL_EMBED_DIM,
-            max_symbols=SYMBOL_VOCAB_SIZE,
-        )
-        test_model = TemporalHybridNet(
-            input_dim=INPUT_DIMENSION,
-            output_dim=OUTPUT_DIMENSION,
-            predict_steps=hybrid_steps,
-            use_symbol_embedding=SYMBOL_EMBED_ENABLED,
-            symbol_embedding_dim=SYMBOL_EMBED_DIM,
-            max_symbols=SYMBOL_VOCAB_SIZE,
-        )
         save_path = config.get_model_path("HYBRID", model_path_symbol)
+
+        # 从已保存的模型配置读取真实维度（避免与训练时不一致）
+        saved_hidden_dim = None
+        saved_branch_config = None
+        saved_symbol_dim = None
+        args_candidate = f"{save_path}_out{OUTPUT_DIMENSION}_time{SEQ_LEN}_Model_args.json"
+        if os.path.exists(args_candidate):
+            try:
+                with open(args_candidate, 'r', encoding='utf-8') as f:
+                    saved = json.load(f)
+                saved_hidden_dim = saved.get("hidden_dim")
+                saved_branch_config = saved.get("branch_config")
+                saved_symbol_dim = saved.get("symbol_embedding_dim")
+            except Exception:
+                pass
+
+        model_kwargs = dict(
+            input_dim=INPUT_DIMENSION,
+            output_dim=OUTPUT_DIMENSION,
+            predict_steps=hybrid_steps,
+            use_symbol_embedding=SYMBOL_EMBED_ENABLED,
+            symbol_embedding_dim=saved_symbol_dim if saved_symbol_dim else SYMBOL_EMBED_DIM,
+            max_symbols=SYMBOL_VOCAB_SIZE,
+        )
+        if saved_hidden_dim:
+            model_kwargs["hidden_dim"] = saved_hidden_dim
+        if saved_branch_config:
+            model_kwargs["branch_config"] = saved_branch_config
+
+        model = TemporalHybridNet(**model_kwargs)
+        test_model = TemporalHybridNet(**model_kwargs)
     elif model_mode == "PTFT_VSSM":
         ensemble_steps = abs(int(args.predict_days)) if int(args.predict_days) > 0 else 1
         model = PTFTVSSMEnsemble(
@@ -459,94 +474,38 @@ def test(dataset, testmodel=None, dataloader_mode=0, symbol_index=None, norm_sym
     else:
         raise ValueError("Unsupported dataloader mode")
 
-    # 如果没有传入测试模型，则从磁盘加载
+    # 如果没有传入测试模型，则从磁盘加载权重（仅首次）
     if testmodel is None:
         assert test_model is not None, "test_model must be initialized by _init_models()"
-        predict_days = int(args.predict_days)
-        print("args.predict_days : "+str(args.predict_days))
-        ckpt_prefix = f"{save_path}_out{OUTPUT_DIMENSION}_time{SEQ_LEN}"
-        print("ckpt_prefix : "+ckpt_prefix)
-        if predict_days > 0:
-            ckpt_prefix += f"_pre{predict_days}"
-        
-        # 检查可能的模型文件路径
-        candidates = [
-            f"{ckpt_prefix}_Model.pkl",
-            f"{ckpt_prefix}_Model_best.pkl",
-        ]
-        args_candidates = [
-            f"{ckpt_prefix}_Model_args.json",
-            f"{ckpt_prefix}_Model_best_args.json",
-        ]
-        
-        # 加载模型参数
-        model_args = None
-        for args_path in args_candidates:
-            if os.path.exists(args_path):
-                try:
-                    with open(args_path, 'r', encoding='utf-8') as f:
-                        model_args = json.load(f)
-                    print(f"[INFO] Loaded model args from {args_path}")
+        if getattr(test_model, '_weights_loaded', False):
+            pass  # 已加载，跳过
+        else:
+            ckpt_prefix = f"{save_path}_out{OUTPUT_DIMENSION}_time{SEQ_LEN}"
+            candidates = [
+                f"{ckpt_prefix}_Model.pkl",
+                f"{ckpt_prefix}_Model_best.pkl",
+            ]
+            loaded = False
+            for candidate in candidates:
+                if os.path.exists(candidate):
+                    # 加载归一化参数
+                    norm_file = candidate.replace("_Model.pkl", "_norm_params.json").replace("_Model_best.pkl", "_norm_params_best.json")
+                    if os.path.exists(norm_file):
+                        try:
+                            with open(norm_file, 'r', encoding='utf-8') as f:
+                                norm_params = json.load(f)
+                            _apply_norm_from_params(norm_params, symbol=symbol_key)
+                        except Exception as e:
+                            print(f"[WARN] Failed to load normalization params: {e}")
+                    # 直接往 _init_models 创建好的模型加载权重（不重建）
+                    state_dict = torch.load(candidate, map_location=device)
+                    test_model.load_state_dict(state_dict, strict=False)
+                    test_model.to(device)
+                    test_model._weights_loaded = True
+                    loaded = True
                     break
-                except Exception as e:
-                    print(f"[WARN] Failed to load model args: {e}")
-
-        # 特殊处理HYBRID模型
-        if model_mode == "HYBRID":
-            from stock_prediction.hybrid_config import get_adaptive_hybrid_config
-            if model_args is not None:
-                hybrid_config = get_adaptive_hybrid_config(size_hint=model_args.get("hybrid_size", "auto"), data_size=0)
-                test_model = TemporalHybridNet(
-                    input_dim=model_args.get("input_dim", INPUT_DIMENSION),
-                    output_dim=model_args.get("output_dim", OUTPUT_DIMENSION),
-                    hidden_dim=model_args.get("hidden_dim", hybrid_config["hidden_dim"]),
-                    predict_steps=model_args.get("predict_steps", int(args.predict_days)),
-                    branch_config=model_args.get("branch_config", hybrid_config["branch_config"]),
-                    use_symbol_embedding=model_args.get("use_symbol_embedding", SYMBOL_EMBED_ENABLED),
-                    symbol_embedding_dim=model_args.get("symbol_embedding_dim", SYMBOL_EMBED_DIM),
-                    max_symbols=model_args.get("max_symbols", SYMBOL_VOCAB_SIZE),
-                )
-            else:
-                size_hint = getattr(args, "hybrid_size", "auto")
-                hybrid_config = get_adaptive_hybrid_config(size_hint=size_hint, data_size=0)
-                test_model = TemporalHybridNet(
-                    input_dim=INPUT_DIMENSION,
-                    output_dim=OUTPUT_DIMENSION,
-                    hidden_dim=hybrid_config["hidden_dim"],
-                    predict_steps=int(args.predict_days),
-                    branch_config=hybrid_config["branch_config"],
-                    use_symbol_embedding=SYMBOL_EMBED_ENABLED,
-                    symbol_embedding_dim=SYMBOL_EMBED_DIM,
-                    max_symbols=SYMBOL_VOCAB_SIZE,
-                )
-
-        # 加载模型权重
-        loaded = False
-        for candidate in candidates:
-            if os.path.exists(candidate):
-                # 加载归一化参数
-                norm_file = candidate.replace("_Model.pkl", "_norm_params.json").replace("_Model_best.pkl", "_norm_params_best.json")
-                if os.path.exists(norm_file):
-                    try:
-                        with open(norm_file, 'r', encoding='utf-8') as f:
-                            norm_params = json.load(f)
-                        _apply_norm_from_params(norm_params, symbol=symbol_key)
-                        print(f"[LOG] Loaded normalization params from {norm_file}")
-                        if symbol_key and symbol_key in symbol_norm_map:
-                            stats = symbol_norm_map[symbol_key]
-                            print(f"[LOG] Using symbol-specific norm stats for {symbol_key} (features={len(stats.get('mean_list', []))})")
-                        else:
-                            print(f"[LOG] Using global normalization stats (features={len(mean_list)})")
-                    except Exception as e:
-                        print(f"[WARN] Failed to load normalization params: {e}")
-                # 加载模型权重并确保所有参数在正确设备上
-                state_dict = torch.load(candidate, map_location=device)
-                test_model.load_state_dict(state_dict)
-                test_model.to(device)
-                loaded = True
-                break
-        if not loaded:
-            raise FileNotFoundError(candidates[0])
+            if not loaded:
+                raise FileNotFoundError(candidates[0])
     else:
         test_model = testmodel
 
@@ -732,7 +691,6 @@ def predict(test_codes):
             new_df = pd.DataFrame([new_row], columns=_spliced.columns)
             predicted_rows.append(new_df.iloc[0].to_dict())
             predict_data = pd.concat([new_df, _spliced], ignore_index=True)
-            spliced_data = normalize_date_column(copy.deepcopy(predict_data))
             predict_data['Date'] = pd.to_datetime(predict_data['Date'])
             pbar.update(1)
         pbar.close()
