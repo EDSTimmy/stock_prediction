@@ -334,6 +334,9 @@ def train_with_trainer(train_loader, val_loader=None, epoch_count=1):
         训练历史记录
     """
     scheduler = build_scheduler(config, optimizer)  # 构建学习率调度器
+    # 如果 config 没有指定 scheduler，使用全局 CustomSchedule
+    if scheduler is None:
+        scheduler = lr_scheduler
     early_stopping = build_early_stopping(config)  # 构建早停机制
     
     epoch_count = max(1, int(epoch_count))  # 确保至少训练一个epoch
@@ -353,6 +356,7 @@ def train_with_trainer(train_loader, val_loader=None, epoch_count=1):
         use_amp=False,  # 不使用自动混合精度
         callbacks={"on_improve": save_best_callback},  # 改进时保存模型
         show_progress=True,
+        predict_days=int(args.predict_days),
     )
     
     history = trainer.fit()  # 开始训练
@@ -1317,6 +1321,48 @@ def contrast_lines(test_codes):
     return (y_true, y_pred) if y_true is not None else None
 
 
+def _compute_all_stock_biases():
+    """训练完成后，为所有股票生成偏置修正文件。
+    通过子进程调用 predict.py，避免 parser 参数冲突。
+    """
+    print("\n[BIAS] 开始为所有股票生成偏置修正...")
+    try:
+        import subprocess as _sp
+        
+        stock_dir = Path(daily_path)
+        if not stock_dir.exists():
+            print("[BIAS] stock_daily 目录不存在，跳过")
+            return
+        
+        stock_codes = sorted([p.stem for p in stock_dir.glob("*.csv")])
+        if not stock_codes:
+            print("[BIAS] 无股票数据，跳过")
+            return
+        
+        pd_val = abs(int(args.predict_days)) or 5
+        cpu_flag = [] if torch.cuda.is_available() else ["--cpu", "1"]
+        
+        for i, code in enumerate(stock_codes):
+            try:
+                print(f"[BIAS] [{i+1}/{len(stock_codes)}] 计算 {code} 偏置...")
+                cmd = [
+                    sys.executable, str(Path(__file__).resolve().parent.parent / "scripts" / "predict.py"),
+                    "--model", model_mode.lower(),
+                    "--test_code", code,
+                    "--predict_days", str(pd_val),
+                    "--test_gpu", "0",
+                ] + cpu_flag
+                result = _sp.run(cmd, capture_output=True, text=True, timeout=120)
+                if result.returncode != 0:
+                    print(f"[BIAS] {code} 失败: {result.stderr[-200:]}")
+            except Exception as e:
+                print(f"[BIAS] {code} 偏置计算失败: {e}")
+        
+        print(f"[BIAS] 偏置修正生成完成，共 {len(stock_codes)} 只股票\n")
+    except Exception as e:
+        print(f"[BIAS] 偏置生成异常: {e}")
+
+
 def main():
     """主入口点：训练、测试和预测"""
     global args
@@ -2029,6 +2075,9 @@ def main():
         
         pbar.close()  # 关闭总进度条
         print("Training finished!")
+        
+        # 自动为所有股票生成偏置修正文件
+        _compute_all_stock_biases()
         
         # 确保检查点已保存
         ensure_checkpoint_ready()

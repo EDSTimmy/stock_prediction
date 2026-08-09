@@ -318,9 +318,12 @@ class Stock_Data(Dataset):
             return None
 
     def load_data(self, dataFrame):
-        if self.mode in [0, 2]:
+        if self.mode == 0:
             mean_list.clear()
             std_list.clear()
+            path = train_path
+        elif self.mode == 2:
+            # 预测模式：不清空，复用 _apply_norm_from_params 设好的值
             path = train_path
         else:
             path = test_path
@@ -373,7 +376,7 @@ class Stock_Data(Dataset):
         if data is None or len(data) == 0:
             return data
 
-        if self.mode in [0, 2]:
+        if self.mode == 0:  # 仅训练模式计算归一化；预测模式复用 _apply_norm_from_params 设置的值
             mean_list.clear()
             std_list.clear()
             for i in range(len(data[0])):
@@ -400,6 +403,18 @@ class Stock_Data(Dataset):
                 saved_std_list = std_list.copy()
             if symbol_key:
                 record_symbol_norm(symbol_key, mean_list.copy(), std_list.copy())
+        elif self.mode == 2:
+            # 预测模式：复用 _apply_norm_from_params 设好的全局参数，不重新计算
+            for i in range(len(data[0])):
+                col_data = data[:, i]
+                if np.isnan(col_data).any() or np.isinf(col_data).any():
+                    col_data = np.nan_to_num(col_data, nan=0.0, posinf=0.0, neginf=0.0)
+                    data[:, i] = col_data
+                mv = mean_list[i] if i < len(mean_list) else 0.0
+                sv = std_list[i] if i < len(std_list) else 1.0
+                if np.isnan(sv) or np.isinf(sv) or sv < 1e-8:
+                    sv = 1.0
+                data[:, i] = (col_data - mv) / (sv + 1e-8)
         else:
             saved_stats = symbol_norm_map.get(symbol_key) if symbol_key else None
             test_mean_list.clear()
@@ -580,7 +595,7 @@ class stock_queue_dataset(Dataset):
     def normalize_data(self, data, symbol=None):
         global saved_mean_list, saved_std_list
         symbol_key = canonical_symbol(symbol)
-        if self.mode in [0, 2]:
+        if self.mode == 0:
             mean_list.clear()
             std_list.clear()
             for i in range(len(data[0])):
@@ -607,6 +622,18 @@ class stock_queue_dataset(Dataset):
                 saved_std_list = std_list.copy()
             if symbol_key:
                 record_symbol_norm(symbol_key, mean_list.copy(), std_list.copy())
+        elif self.mode == 2:
+            # 预测模式：复用已有的全局归一化参数
+            for i in range(len(data[0])):
+                col_data = data[:, i]
+                if np.isnan(col_data).any() or np.isinf(col_data).any():
+                    col_data = np.nan_to_num(col_data, nan=0.0, posinf=0.0, neginf=0.0)
+                    data[:, i] = col_data
+                mv = mean_list[i] if i < len(mean_list) else 0.0
+                sv = std_list[i] if i < len(std_list) else 1.0
+                if np.isnan(sv) or np.isinf(sv) or sv < 1e-8:
+                    sv = 1.0
+                data[:, i] = (col_data - mv) / (sv + 1e-8)
         else:
             saved_stats = symbol_norm_map.get(symbol_key) if symbol_key else None
             test_mean_list.clear()
@@ -1175,8 +1202,9 @@ def save_model(model, optimizer, save_path, best_model=False, predict_days=0):
                         try:
                             transformed = feature_engineer.transform(frame)
                         except Exception:
+                            transformed = None
+                        if transformed is None:
                             transformed = frame
-                        transformed = transformed or frame
                         numeric = (
                             transformed.select_dtypes(include=[_np.number])
                             .drop(columns=['_symbol_index', 'ts_code'], errors='ignore')

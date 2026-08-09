@@ -111,10 +111,12 @@ def get_stock_list() -> Sequence[str]:
 
 
 def _iterable_from_code(ts_code: str | Sequence[str]) -> Iterable[str]:
-    """将股票代码参数转换为可迭代的列表"""
+    """将股票代码参数转换为可迭代的列表，支持逗号分隔"""
     if isinstance(ts_code, str):
         if ts_code:
-            return [ts_code]  # 单个股票代码转为列表
+            # 支持 "000001,000333,..." 逗号分隔多代码
+            parts = [p.strip() for p in ts_code.replace("，", ",").split(",") if p.strip()]
+            return parts or [ts_code]
         return []  # 空字符串返回空列表
     return ts_code  # 已经是列表则直接返回
 

@@ -62,6 +62,7 @@ class Trainer:
         callbacks: Optional[Dict[str, Callable[[Dict[str, Any]], None]]] = None,
         show_progress: bool = False,
         progress_bar_ncols: int = TQDM_NCOLS,
+        predict_days: int = 0,
     ) -> None:
         self.model = model
         self.optimizer = optimizer
@@ -77,6 +78,7 @@ class Trainer:
         self.callbacks = callbacks or {}
         self.show_progress = show_progress
         self.progress_bar_ncols = progress_bar_ncols
+        self.predict_days = predict_days
 
     def _run_callbacks(self, hook: str, context: Dict[str, Any]) -> None:
         cb = self.callbacks.get(hook)
@@ -193,17 +195,18 @@ class Trainer:
         return total_loss / max(1, len(self.val_loader))
 
     def _forward_model(self, inputs: torch.Tensor | Tuple[torch.Tensor, ...], symbol_index: Optional[torch.Tensor]) -> torch.Tensor:
-        """Unified forward helper supporting optional symbol embeddings."""
+        """Unified forward helper supporting optional symbol embeddings and multi-step prediction."""
+        pd = self.predict_days
         if isinstance(inputs, (tuple, list)):
             if symbol_index is not None:
-                return self.model(*inputs, symbol_index=symbol_index)
-            return self.model(*inputs)
+                return self.model(*inputs, symbol_index=symbol_index, predict_days=pd)
+            return self.model(*inputs, predict_days=pd)
         if symbol_index is not None:
             try:
-                return self.model(inputs, symbol_index=symbol_index)
+                return self.model(inputs, symbol_index=symbol_index, predict_days=pd)
             except TypeError:
-                return self.model(inputs)
-        return self.model(inputs)
+                return self.model(inputs, predict_days=pd)
+        return self.model(inputs, predict_days=pd)
 
     def fit(self) -> Dict[str, Any]:
         history = {"train_loss": [], "val_loss": []}
@@ -216,6 +219,9 @@ class Trainer:
             history["train_loss"].append(train_loss)
             history["val_loss"].append(val_loss)
             all_batch_loss.extend(batch_loss_list)
+
+            # Epoch 进度输出（供前端解析）
+            print(f"[EPOCH] {epoch+1}/{self.epoch_count} | train_loss={train_loss:.6f} | val_loss={val_loss:.6f}")
 
             # Scheduler step
             if self.scheduler is not None:

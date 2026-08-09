@@ -1,5 +1,4 @@
 # === 产出物（每次运行生成，不入库） ===
-models/
 output/
 pkl_handle/
 png/
@@ -13,6 +12,8 @@ stock_daily/*.csv
 
 # === Python ===
 __pycache__/
+# 显式忽略 src 下的字节码缓存
+src/stock_prediction/__pycache__/
 *.pyc
 *.pyo
 *.egg-info/

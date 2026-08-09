@@ -144,6 +144,7 @@ current_norm_symbol: str | None = None
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 PKL = True
 drop_last = False
+output_norm_stats: dict | None = None  # per_symbol 输出反归一化参数
 
 # 定义命令行参数解析器
 parser = argparse.ArgumentParser(description="Stock price inference CLI")
@@ -199,10 +200,15 @@ symbol_to_id = {symbol: i for i, symbol in enumerate(unique_symbols)}
 
 
 def _apply_norm_from_params(norm_params, symbol=None):
-    """应用保存的归一化参数并刷新symbol_norm_map"""
+    """应用保存的归一化参数并刷新symbol_norm_map。
+    mean_list/std_list 始终使用全局统计量（用于输入归一化，匹配训练分布）。
+    per_symbol 统计量存入 symbol_norm_map，预测反归一化时按股查找。
+    """
+    global output_norm_stats
     symbol_key = canonical_symbol(symbol)
     per_symbol = norm_params.get("per_symbol") or norm_params.get("per_symbol_stats")
 
+    # 1) 记录所有 per_symbol 统计量到 symbol_norm_map
     if isinstance(per_symbol, dict):
         for sym, stats in per_symbol.items():
             means = stats.get("mean_list")
@@ -210,21 +216,26 @@ def _apply_norm_from_params(norm_params, symbol=None):
             if means and stds:
                 record_symbol_norm(sym, means, stds)
 
-    target_stats = None
-    missing_symbol_stats = False
+    # 2) 查找当前 symbol 的 per_symbol 统计量，存入 output_norm_stats
+    found_symbol_stats = None
     if symbol_key and isinstance(per_symbol, dict):
-        target_stats = per_symbol.get(symbol_key)
-        if target_stats is None:
-            missing_symbol_stats = True
-    elif symbol_key and not isinstance(per_symbol, dict):
-        missing_symbol_stats = True
-    if target_stats is None:
-        target_stats = norm_params
+        found_symbol_stats = per_symbol.get(symbol_key)
 
-    means = target_stats.get("mean_list")
-    stds = target_stats.get("std_list")
-    shows = target_stats.get("show_list") or norm_params.get("show_list")
-    names = target_stats.get("name_list") or norm_params.get("name_list")
+    if found_symbol_stats:
+        output_norm_stats = dict(found_symbol_stats)  # {'mean_list': [...], 'std_list': [...]}
+        print(f"[LOG] output_norm_stats set for {symbol_key}: Open mean={found_symbol_stats.get('mean_list',[0])[0]:.1f}, std={found_symbol_stats.get('std_list',[0])[0]:.1f}")
+        # 也存入 symbol_norm_map
+        record_symbol_norm(symbol_key, found_symbol_stats.get("mean_list"), found_symbol_stats.get("std_list"))
+    else:
+        output_norm_stats = None
+        if symbol_key:
+            print(f"[WARN] No symbol-specific normalization stats found for {symbol_key}; using global statistics for output.")
+
+    # 3) mean_list/std_list 始终使用全局统计量（输入归一化匹配训练分布）
+    means = norm_params.get("mean_list")
+    stds = norm_params.get("std_list")
+    shows = norm_params.get("show_list")
+    names = norm_params.get("name_list")
 
     if means:
         mean_list.clear()
@@ -242,12 +253,6 @@ def _apply_norm_from_params(norm_params, symbol=None):
     if names:
         name_list.clear()
         name_list.extend(names)
-
-    if missing_symbol_stats and symbol_key:
-        print(f"[WARN] No symbol-specific normalization stats found for {symbol_key}; using global statistics.")
-
-    if symbol_key and means and stds:
-        record_symbol_norm(symbol_key, means, stds)
 
 
 def _warn_if_norm_mismatch(symbol_key, observed_means, observed_stds, context):
@@ -485,6 +490,17 @@ def test(dataset, testmodel=None, dataloader_mode=0, symbol_index=None, norm_sym
                 f"{ckpt_prefix}_Model.pkl",
                 f"{ckpt_prefix}_Model_best.pkl",
             ]
+            # 多步预测模型文件可能有 _preN 后缀，优先查找
+            pd_val = abs(int(args.predict_days))
+            if pd_val > 0:
+                for suffix in [f"_pre{pd_val}_Model.pkl", f"_pre{pd_val}_Model_best.pkl"]:
+                    candidates.insert(0, f"{ckpt_prefix}{suffix}")
+            # 也扫描所有 _pre* 文件兜底
+            import glob as _glob
+            for pattern in [f"{ckpt_prefix}_pre*_Model.pkl", f"{ckpt_prefix}_pre*_Model_best.pkl"]:
+                for match in _glob.glob(pattern):
+                    if match not in candidates:
+                        candidates.insert(0, match)
             loaded = False
             for candidate in candidates:
                 if os.path.exists(candidate):
@@ -550,10 +566,11 @@ def test(dataset, testmodel=None, dataloader_mode=0, symbol_index=None, norm_sym
             elif model_mode == "TRANSFORMER":
                 predict = test_model(data, label, int(args.predict_days))
             else:
+                pd_val = abs(int(args.predict_days)) if int(args.predict_days) > 0 else 0
                 if _sym_idx is not None:
-                    predict = test_model(data, symbol_index=_sym_idx)
+                    predict = test_model(data, symbol_index=_sym_idx, predict_days=pd_val)
                 else:
-                    predict = test_model(data)
+                    predict = test_model(data, predict_days=pd_val)
             predict_list.append(predict.to('cpu'))
             
             # 计算损失
@@ -641,13 +658,15 @@ def predict(test_codes):
     
     # 根据predict_days参数选择预测模式
     if int(args.predict_days) <= 0:
-        # 逐日预测模式
+        # 逐日预测模式（滚动）
         print("in if")
         predict_days = abs(int(args.predict_days)) or 1
         print(f"[LOG] predict_days={predict_days}")
         pbar = tqdm(total=predict_days, leave=False, ncols=TQDM_NCOLS)
         predicted_rows: list[dict] = []
         
+        # 用实际数据的日期对齐：预测第 SEQ_LEN 行及之后的数据
+        step = 0
         while predict_days > 0:
             predict_days -= 1
             lastdate = pd.to_datetime(predict_data['Date'].iloc[0])
@@ -667,27 +686,52 @@ def predict(test_codes):
                 items = items.to('cpu')
                 for idxs in items:
                     row = []
+                    # 输出反归一化：优先使用 per_symbol 统计量
+                    out_mean = (output_norm_stats.get('mean_list') if output_norm_stats else None) or mean_list
+                    out_std  = (output_norm_stats.get('std_list') if output_norm_stats else None) or std_list
+                    if idxs is not None and len(idxs) > 0:
+                        raw_vals = [f"{float(v.detach().numpy()):.4f}" for v in idxs[:4]]
+                        print(f"[LOG] Raw model output (first 4): {raw_vals}")
                     for index, item in enumerate(idxs):
-                        if use_list[index] == 1:
-                            row.append(float((item * std_list[index] + mean_list[index]).detach().numpy()))
+                        if index < len(use_list) and use_list[index] == 1:
+                            if index < len(out_std) and index < len(out_mean):
+                                row.append(float((item * out_std[index] + out_mean[index]).detach().numpy()))
+                            else:
+                                row.append(float(item.detach().numpy()))
                     if row:
                         rows.append(row)
 
             if not rows:
                 print("[LOG] No valid prediction results, ending early.")
+                break
             
-            print("time_interval : " + time_interval)  
-            date_obj = lastdate + timedelta(minutes=int(time_interval))
+            # 用实际数据的日期对齐（不用未来日期）
+            # predict_data 第 0 行是输入窗口的"最新"行，预测对应 _spliced 中的下一行
+            ref_idx = step + SEQ_LEN
+            if ref_idx < len(_spliced):
+                date_obj = pd.to_datetime(_spliced['Date'].iloc[ref_idx])
+            else:
+                date_obj = lastdate + timedelta(minutes=int(time_interval))
+            step += 1
             
-            # 构建新行
-            new_row = [test_codes[0], date_obj]
-            if rows:
-                new_row.extend(rows[0])
-            while len(new_row) < len(_spliced.columns):
-                new_row.append(0.0)
-            new_row = new_row[:len(_spliced.columns)]
+            # 构建新行：复用最近一行真实数据的全部特征，仅替换价格列为预测值
+            last_real_row = predict_data.iloc[0].to_dict()
+            new_row_dict = {}
+            for col in _spliced.columns:
+                if col == 'ts_code':
+                    new_row_dict[col] = test_codes[0]
+                elif col == 'Date':
+                    new_row_dict[col] = date_obj
+                elif col.lower() in ['open', 'high', 'low', 'close'] and rows:
+                    pred_idx = {'open': 0, 'high': 1, 'low': 2, 'close': 3}.get(col.lower(), None)
+                    if pred_idx is not None and pred_idx < len(rows[0]):
+                        new_row_dict[col] = rows[0][pred_idx]
+                    else:
+                        new_row_dict[col] = last_real_row.get(col, 0.0)
+                else:
+                    new_row_dict[col] = last_real_row.get(col, 0.0)
+            new_row = [new_row_dict[col] for col in _spliced.columns]
             
-            # 创建新的DataFrame并添加到预测数据中
             new_df = pd.DataFrame([new_row], columns=_spliced.columns)
             predicted_rows.append(new_df.iloc[0].to_dict())
             predict_data = pd.concat([new_df, _spliced], ignore_index=True)
@@ -767,39 +811,57 @@ def predict(test_codes):
                 json.dump(payload, f, ensure_ascii=False, indent=2)
             print(f"[LOG] Metrics saved: {metrics_path}")
     else:
-        # 区间预测模式
+        # 区间预测模式：模型直接输出 predict_days 步
         print("in else")
         normalized_predict = normalize_date_column(predict_data)
         assert normalized_predict is not None, "normalized_predict is None"
         feature_frame = normalized_predict.drop(columns=['ts_code', 'Date']).copy()
         feature_frame = feature_frame.fillna(feature_frame.median(numeric_only=True))
         
+        # 用最新数据预测：取末尾 (SEQ_LEN+predict_days) 行，前 SEQ_LEN 行作为输入，后 predict_days 行作为对比
+        window_size = SEQ_LEN + abs(int(args.predict_days))
+        if len(feature_frame) >= window_size:
+            feature_frame = feature_frame.tail(window_size).reset_index(drop=True)
+            print(f"[LOG] Using last {window_size} rows for prediction (latest data)")
+        
         test_loss, predict_list, _ = test(feature_frame, dataloader_mode=2, symbol_index=symbol_index, norm_symbol=symbol_code)
         print("test loss:", test_loss)
 
-        # 处理预测结果...
+        # 处理预测结果：模型输出 (batch, predict_days, 4)
+        out_mean = (output_norm_stats.get('mean_list') if output_norm_stats else None) or mean_list
+        out_std  = (output_norm_stats.get('std_list') if output_norm_stats else None) or std_list
         predictions = []
         for items in predict_list:
             items = items.to("cpu")
-            for idxs in items:
+            if items.dim() == 3:
+                items = items.squeeze(0)  # (predict_days, 4)
+            # items: (predict_days, 4) → 每行是一个 step 的 OHLC
+            for step_vec in items:
                 row = []
-                for index, item in enumerate(idxs):
-                    if show_list[index] == 1:
-                        row.append(float(item * std_list[index] + mean_list[index]))
+                for index, val in enumerate(step_vec):
+                    if index < len(use_list) and use_list[index] == 1:
+                        if index < len(out_std) and index < len(out_mean):
+                            row.append(float((val * out_std[index] + out_mean[index]).detach().numpy()))
+                        else:
+                            row.append(float(val.detach().numpy()))
                 if row:
                     predictions.append(row)
 
-        selected_features = [name_list[idx] for idx, flag in enumerate(show_list) if flag == 1]
-        rename_map = {"open": "Open", "high": "High", "low": "Low", "close": "Close"}
-        pred_columns = [rename_map.get(name, name.title()) for name in selected_features]
-        pred_df = pd.DataFrame(predictions, columns=pred_columns)
-        actual_df = normalize_date_column(predict_data)
-        if actual_df is None:
-            print("[LOG] actual_df is None, aborting plot")
-            return predict_list
-        actual_df = actual_df.head(len(pred_df))
+        predict_days = int(args.predict_days)
+        if len(predictions) != predict_days:
+            print(f"[LOG] Prediction steps mismatch: got {len(predictions)}, expected {predict_days}")
+        
+        # 用 _spliced 最后 predict_days 行作为"实际"对比数据（与最新预测对应）
+        predict_days = int(args.predict_days)
+        start_idx = max(0, len(_spliced) - predict_days)
+        actual_df = _spliced.iloc[start_idx:len(_spliced)].copy()
         actual_df['Date'] = pd.to_datetime(actual_df['Date'])
-        pred_df['Date'] = actual_df['Date'].iloc[:len(pred_df)].values
+        
+        rename_map = {"open": "Open", "high": "High", "low": "Low", "close": "Close"}
+        selected_features = [name_list[idx] for idx, flag in enumerate(show_list) if flag == 1]
+        pred_columns = [rename_map.get(name, name.title()) for name in selected_features]
+        pred_df = pd.DataFrame(predictions[:len(actual_df)], columns=pred_columns)
+        pred_df['Date'] = actual_df['Date'].values[:len(pred_df)]
 
         bias_corrections = load_bias_corrections(symbol_code, model_mode)
         if bias_corrections and not pred_df.empty:
@@ -826,8 +888,10 @@ def predict(test_codes):
             )
             evaluate_feature_metrics(col, history_series, prediction_series, metrics_out, distribution_out)
         
+        print(f"[LOG] distribution_out keys: {list(distribution_out.keys())} biases: {[distribution_out.get(k,{}).get('bias','?') for k in distribution_out]}")
         if distribution_out:
             save_bias_corrections(symbol_code, model_mode, distribution_out, smoothing=0.5)
+            print(f"[LOG] Bias saved")
         
         if metrics_out:
             output_dir = Path("output")

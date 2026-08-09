@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 import random
 from abc import ABC, abstractmethod
@@ -20,6 +21,14 @@ import urllib3
 import pandas as pd
 
 urllib3.disable_warnings()
+
+# Windows 控制台 GBK 编码无法打印部分 Unicode 字符，输出前做安全转换
+def _safe_print(msg: str) -> None:
+    """安全打印，兼容 GBK 控制台（纯 ASCII 输出）"""
+    try:
+        print(msg)
+    except UnicodeEncodeError:
+        print(msg.encode("ascii", "replace").decode("ascii"))
 
 # ==================== 抽象基类 ====================
 
@@ -308,26 +317,26 @@ class MultiSourceManager:
         for source in self._sources:
             if not self._check_available(source):
                 if verbose:
-                    print(f"  ⚠ {source.name}: 不可用，跳过")
+                    _safe_print(f"  [WARN] {source.name}: 不可用，跳过")
                 continue
 
             if verbose:
-                print(f"  → 尝试 {source.name} ...")
+                _safe_print(f"  -> 尝试 {source.name} ...")
             try:
                 df = source.fetch_kline(code, start_date, end_date, period)
                 if df is not None and not df.empty:
                     if verbose:
-                        print(f"  ✅ {source.name}: 获取 {len(df)} 条数据")
+                        _safe_print(f"  [OK] {source.name}: 获取 {len(df)} 条数据")
                     return df
                 else:
                     if verbose:
-                        print(f"  ⚠ {source.name}: 返回空数据")
+                        _safe_print(f"  [WARN] {source.name}: 返回空数据")
             except Exception as e:
                 if verbose:
-                    print(f"  ❌ {source.name}: {e}")
+                    _safe_print(f"  [FAIL] {source.name}: {e}")
 
         if verbose:
-            print(f"  ❌ 所有数据源均失败")
+            _safe_print(f"  [FAIL] 所有数据源均失败")
         return None
 
 

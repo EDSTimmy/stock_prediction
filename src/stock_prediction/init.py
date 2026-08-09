@@ -19,8 +19,8 @@ from transformers import BertModel,BertPreTrainedModel,BertForSequenceClassifica
 
 TRAIN_WEIGHT=0.9
 SEQ_LEN=5  # 5（5分钟线用5根bar覆盖25分钟）
-LEARNING_RATE=0.00001   # 设定学习率
-WEIGHT_DECAY=0.05   # 防止过拟合
+LEARNING_RATE=0.001   # 设定学习率（从1e-5提升到1e-3，修复LSTM训练失败）
+WEIGHT_DECAY=0.0001   # 防止过拟合（从0.05降低，1e-5 LR下0.05过大）
 BATCH_SIZE=8
 EPOCH=10
 SAVE_NUM_ITER=10
@@ -36,7 +36,7 @@ PKL = True
 BUFFER_SIZE = 10
 D_MODEL = 512
 NHEAD = 8
-WARMUP_STEPS = 60000
+WARMUP_STEPS = 1000  # 从60000降至1000，适配LSTM训练
 # checkpoint = "bert-base-uncased"
 checkpoint = 'bert-base-chinese'
 symbol = 'Generic.Data'
@@ -51,7 +51,7 @@ test_std_list = []
 # 用于模型保存的稳定副本（不会被 clear）
 saved_mean_list = []
 saved_std_list = []
-safe_save = False
+safe_save = True  # 训练期间定期保存模型
 # data_queue=multiprocessing.Queue()
 data_queue=queue.Queue()
 test_queue=queue.Queue()
