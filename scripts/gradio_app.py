@@ -28,7 +28,8 @@ from stock_prediction.predict import (
     canonical_symbol,
 )
 import stock_prediction.predict as _predict_module
-_predict_module.load_bias_corrections = lambda *a, **kw: {}
+# 偏置修正：predict() 会自动从 output/bias_*.json 加载并应用偏置修正，
+# 让前端预测显示修正后（更接近真实）的结果。无需 monkey-patch。
 
 _model_ready = False
 _current_model_type = "LSTM"
@@ -460,7 +461,8 @@ def predict_and_compare(stock_code: str, progress=gr.Progress()):
                         if mn == "rmse":
                             row += f" {cd.get('rmse', float('nan')):.4f} |"
                         elif mn == "mape":
-                            row += f" {cd.get('mape', float('nan')) * 100:.2f}% |"
+                            # mape() 已返回百分比数值（如 2.65 表示 2.65%），直接显示
+                            row += f" {cd.get('mape', float('nan')):.2f}% |"
                         else:
                             dist = metrics_json.get("distribution", {}).get(col, {})
                             row += f" {dist.get('mae', float('nan')):.4f} |"

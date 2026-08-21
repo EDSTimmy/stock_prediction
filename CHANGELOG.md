@@ -1,6 +1,19 @@
 ﻿# Changelog
 ---
 
+## [3.0.1] - 2026-08-21
+
+> **Bugfix**：修复预测时偏置校正应用异常与 OHLC 列错位。
+
+### Fixed
+- **滚动预测 OHLC 列错位** (`predict.py` / `train.py`)
+  - 根因：`init.py` 的 `name_list = ["open","close","high","low",...]`，模型输出顺序为 `[Open, Close, High, Low]`；但 `predict.py` 滚动预测分支硬编码 `{'open':0,'high':1,'low':2,'close':3}`（假设 `[Open, High, Low, Close]`），导致 `High/Low/Close` 预测值全部错位（High↔Close、Low↔High、Close↔Low）。
+  - `train.py` 滚动预测同样存在该问题：`tmp_data.extend(rows[0])` 未按 `spliced_data` 列顺序重排。
+  - 修复：改为基于 `name_list`/`use_list` 动态推导输出特征顺序映射，按列名正确填充。
+- **偏置校正自我衰减（校正量减半）** (`predict.py` / `train.py`)
+  - 根因：先应用偏置校正、再基于"校正后"预测计算并保存偏差（`smoothing=0.5`），导致保存值混入≈0 的残差，稳态校正量只剩真实偏差的一半。
+  - 修复：改为先基于"未校正"预测计算偏差并保存，再应用校正；metrics 报告仍使用校正后的预测。
+
 ## [3.0.0] - 2026-07-17
 
 > **里程碑**：全流程重构——从"只能预测1步"到"一次输出5步"；从"全局归一化高价股完全错误"到"per-symbol 精准反归一化"；从"命令行脚本"到"Gradio 四步工作台"。

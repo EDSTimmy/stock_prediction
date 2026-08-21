@@ -158,6 +158,7 @@ parser.add_argument('--plot_days', default=30, type=int, help="history days to d
 parser.add_argument('--api', default="akshare", type=str, help="data source: tushare / akshare / yfinance")
 parser.add_argument('--trend', default=0, type=int, help="set 1 to predict trend instead of price")
 parser.add_argument('--test_gpu', default=1, type=int, help="set 1 to run inference on GPU")
+parser.add_argument('--no_plot', default=0, type=int, help="set 1 to skip plotting feature comparison charts (faster batch bias generation)")
 parser.add_argument('--pkl_path', default="./pkl_handle/train.pkl", type=str, help="path to the pkl file") 
 #添加按照指令中给定的pkl文件进行训练的功能，不再依赖config.yaml
 
@@ -664,7 +665,12 @@ def predict(test_codes):
         print(f"[LOG] predict_days={predict_days}")
         pbar = tqdm(total=predict_days, leave=False, ncols=TQDM_NCOLS)
         predicted_rows: list[dict] = []
-        
+
+        # 模型输出特征顺序 = use_list 中为 1 的特征按 name_list 排列（如 [open, close, high, low]）。
+        # 用该映射把模型输出正确填入价格列，避免硬编码顺序导致 High/Low/Close 错位。
+        _pred_output_names = [name_list[i] for i in range(len(use_list)) if use_list[i] == 1]
+        _pred_name_to_idx = {name: idx for idx, name in enumerate(_pred_output_names)}
+
         # 用实际数据的日期对齐：预测第 SEQ_LEN 行及之后的数据
         step = 0
         while predict_days > 0:
@@ -722,8 +728,8 @@ def predict(test_codes):
                     new_row_dict[col] = test_codes[0]
                 elif col == 'Date':
                     new_row_dict[col] = date_obj
-                elif col.lower() in ['open', 'high', 'low', 'close'] and rows:
-                    pred_idx = {'open': 0, 'high': 1, 'low': 2, 'close': 3}.get(col.lower(), None)
+                elif col.lower() in _pred_name_to_idx and rows:
+                    pred_idx = _pred_name_to_idx.get(col.lower())
                     if pred_idx is not None and pred_idx < len(rows[0]):
                         new_row_dict[col] = rows[0][pred_idx]
                     else:
@@ -756,10 +762,11 @@ def predict(test_codes):
 
         symbol_code = str(test_codes[0]).split('.')[0].zfill(6)
         bias_corrections = load_bias_corrections(symbol_code, model_mode)
-        if bias_corrections and not predicted_df.empty:
-            if apply_bias_corrections_to_dataframe(predicted_df, bias_corrections):
-                print(f"[LOG] Applied bias corrections for {symbol_code}: {bias_corrections}")
 
+        # 先基于"未校正"预测计算偏差用于保存：避免把校正后的残差（≈0）混入 bias，
+        # 否则每次保存都会稀释校正量，稳态校正力度只剩真实偏差的一半。
+        distribution_out_raw = {}
+        metrics_out_raw = {}
         for col in PLOT_FEATURE_COLUMNS:
             if col not in history_df.columns:
                 continue
@@ -767,16 +774,30 @@ def predict(test_codes):
             prediction_series = pd.Series(dtype=float)
             if not predicted_df.empty and col in predicted_df.columns:
                 prediction_series = predicted_df.set_index('Date')[col].astype(float).dropna()
-            plot_feature_comparison(
-                symbol_code,
-                model_mode,
-                col,
-                history_series,
-                prediction_series,
-                Path(png_path) / "predict",
-                prefix="predict",
-            )
-        
+            evaluate_feature_metrics(col, history_series, prediction_series, metrics_out_raw, distribution_out_raw)
+
+        if bias_corrections and not predicted_df.empty:
+            if apply_bias_corrections_to_dataframe(predicted_df, bias_corrections):
+                print(f"[LOG] Applied bias corrections for {symbol_code}: {bias_corrections}")
+
+        if not args.no_plot:
+            for col in PLOT_FEATURE_COLUMNS:
+                if col not in history_df.columns:
+                    continue
+                history_series = history_df.set_index('Date')[col].astype(float).dropna()
+                prediction_series = pd.Series(dtype=float)
+                if not predicted_df.empty and col in predicted_df.columns:
+                    prediction_series = predicted_df.set_index('Date')[col].astype(float).dropna()
+                plot_feature_comparison(
+                    symbol_code,
+                    model_mode,
+                    col,
+                    history_series,
+                    prediction_series,
+                    Path(png_path) / "predict",
+                    prefix="predict",
+                )
+
         metrics_out = {}
         distribution_out = {}
         for col in PLOT_FEATURE_COLUMNS:
@@ -787,9 +808,10 @@ def predict(test_codes):
             if not predicted_df.empty and col in predicted_df.columns:
                 prediction_series = predicted_df.set_index('Date')[col].astype(float).dropna()
             evaluate_feature_metrics(col, history_series, prediction_series, metrics_out, distribution_out)
-        
-        if distribution_out:
-            save_bias_corrections(symbol_code, model_mode, distribution_out, smoothing=0.5)
+
+        # 保存"未校正"预测的偏差，供下一次预测时校正使用
+        if distribution_out_raw:
+            save_bias_corrections(symbol_code, model_mode, distribution_out_raw, smoothing=0.5)
         
         if metrics_out:
             output_dir = Path("output")
@@ -864,6 +886,19 @@ def predict(test_codes):
         pred_df['Date'] = actual_df['Date'].values[:len(pred_df)]
 
         bias_corrections = load_bias_corrections(symbol_code, model_mode)
+
+        # 先基于"未校正"预测计算偏差用于保存（避免校正量自我衰减减半）
+        distribution_out_raw = {}
+        metrics_out_raw = {}
+        for col in PLOT_FEATURE_COLUMNS:
+            if col not in actual_df.columns:
+                actual_df[col] = np.nan
+            history_series = actual_df.set_index('Date')[col].astype(float).dropna()
+            prediction_series = pd.Series(dtype=float)
+            if col in pred_df.columns:
+                prediction_series = pred_df.set_index('Date')[col].astype(float).dropna()
+            evaluate_feature_metrics(col, history_series, prediction_series, metrics_out_raw, distribution_out_raw)
+
         if bias_corrections and not pred_df.empty:
             if apply_bias_corrections_to_dataframe(pred_df, bias_corrections):
                 print(f"[LOG] Applied bias corrections for {symbol_code}: {bias_corrections}")
@@ -877,20 +912,21 @@ def predict(test_codes):
             prediction_series = pd.Series(dtype=float)
             if col in pred_df.columns:
                 prediction_series = pred_df.set_index('Date')[col].astype(float).dropna()
-            plot_feature_comparison(
-                symbol_code,
-                model_mode,
-                col,
-                history_series,
-                prediction_series,
-                Path(png_path) / "predict",
-                prefix="predict",
-            )
+            if not args.no_plot:
+                plot_feature_comparison(
+                    symbol_code,
+                    model_mode,
+                    col,
+                    history_series,
+                    prediction_series,
+                    Path(png_path) / "predict",
+                    prefix="predict",
+                )
             evaluate_feature_metrics(col, history_series, prediction_series, metrics_out, distribution_out)
         
         print(f"[LOG] distribution_out keys: {list(distribution_out.keys())} biases: {[distribution_out.get(k,{}).get('bias','?') for k in distribution_out]}")
-        if distribution_out:
-            save_bias_corrections(symbol_code, model_mode, distribution_out, smoothing=0.5)
+        if distribution_out_raw:
+            save_bias_corrections(symbol_code, model_mode, distribution_out_raw, smoothing=0.5)
             print(f"[LOG] Bias saved")
         
         if metrics_out:

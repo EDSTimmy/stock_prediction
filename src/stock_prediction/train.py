@@ -104,6 +104,10 @@ png_path = config.png_path  # 图像保存路径
 model_path = config.model_path  # 模型保存路径
 feature_settings = getattr(config, "features", None)  # 特征设置
 
+# 模块级默认值：main() 里会按 args 重新赋值，这里保证各辅助函数访问不报 NameError
+PKL = True
+cnname = ""  # 当前股票名称（用于图表文件名），无数据时为空串
+
 # 符号嵌入（股票代码嵌入）相关配置
 SYMBOL_EMBED_ENABLED = bool(getattr(feature_settings, "use_symbol_embedding", False))  # 是否启用符号嵌入
 SYMBOL_EMBED_DIM = int(getattr(feature_settings, "symbol_embedding_dim", 16))  # 嵌入维度
@@ -735,7 +739,14 @@ def predict(test_codes):
             tmp_data = [test_codes[0], date_obj]  # 股票代码和日期
             
             if rows:
-                tmp_data.extend(rows[0])  # 添加预测值
+                # 模型输出顺序 = use_list 中为 1 的特征按 name_list 排列（如 [open, close, high, low]），
+                # 需按 spliced_data 列顺序（Open/High/Low/Close）重排，避免 High/Low/Close 错位。
+                _pred_names = [name_list[i] for i in range(len(use_list)) if use_list[i] == 1]
+                pred_by_name = {name: rows[0][j] for j, name in enumerate(_pred_names)}
+                tmp_data.extend(
+                    pred_by_name.get(col.lower(), 0.0)
+                    for col in spliced_data.columns[2:2 + len(rows[0])]
+                )
             
             # 添加其他特征的平均值（用于填充缺失值）
             _splice_data = copy.deepcopy(spliced_data).drop(columns=['ts_code', 'Date'])
@@ -822,6 +833,19 @@ def predict(test_codes):
 
         # 应用偏置校正
         bias_corrections = load_bias_corrections(symbol_code, model_mode)
+
+        # 先基于"未校正"预测计算偏差用于保存（避免校正量自我衰减减半）
+        distribution_out_raw = {}
+        metrics_out_raw = {}
+        for col in PLOT_FEATURE_COLUMNS:
+            if col not in history_df.columns:
+                continue
+            history_series = history_df.set_index('Date')[col].astype(float).dropna()
+            prediction_series = pd.Series(dtype=float)
+            if not predicted_df.empty and col in predicted_df.columns:
+                prediction_series = predicted_df.set_index('Date')[col].astype(float).dropna()
+            evaluate_feature_metrics(col, history_series, prediction_series, metrics_out_raw, distribution_out_raw)
+
         if bias_corrections and not predicted_df.empty:
             if apply_bias_corrections_to_dataframe(predicted_df, bias_corrections):
                 print(f"[LOG] Applied bias corrections for {symbol_code}: {bias_corrections}")
@@ -846,7 +870,7 @@ def predict(test_codes):
                 prefix="predict",
             )
         
-        # 收集评估指标
+        # 收集评估指标（校正后）
         metrics_out = {}
         distribution_out = {}
         for col in PLOT_FEATURE_COLUMNS:
@@ -859,9 +883,9 @@ def predict(test_codes):
             
             evaluate_feature_metrics(col, history_series, prediction_series, metrics_out, distribution_out)
 
-        # 保存偏置校正和评估指标
-        if distribution_out:
-            save_bias_corrections(symbol_code, model_mode, distribution_out, smoothing=0.5)
+        # 保存偏置校正和评估指标（保存"未校正"预测的偏差）
+        if distribution_out_raw:
+            save_bias_corrections(symbol_code, model_mode, distribution_out_raw, smoothing=0.5)
         if metrics_out:
             output_dir = Path("output")
             output_dir.mkdir(exist_ok=True)
@@ -925,6 +949,19 @@ def predict(test_codes):
 
         # 应用偏置校正
         bias_corrections = load_bias_corrections(symbol_code, model_mode)
+
+        # 先基于"未校正"预测计算偏差用于保存（避免校正量自我衰减减半）
+        distribution_out_raw = {}
+        metrics_out_raw = {}
+        for col in PLOT_FEATURE_COLUMNS:
+            if col not in actual_df.columns:
+                actual_df[col] = np.nan
+            history_series = actual_df.set_index('Date')[col].astype(float).dropna()
+            prediction_series = pd.Series(dtype=float)
+            if col in pred_df.columns:
+                prediction_series = pred_df.set_index('Date')[col].astype(float).dropna()
+            evaluate_feature_metrics(col, history_series, prediction_series, metrics_out_raw, distribution_out_raw)
+
         if bias_corrections and not pred_df.empty:
             if apply_bias_corrections_to_dataframe(pred_df, bias_corrections):
                 print(f"[LOG] Applied bias corrections for {symbol_code}: {bias_corrections}")
@@ -948,7 +985,7 @@ def predict(test_codes):
                 prefix="predict",
             )
         
-        # 收集评估指标
+        # 收集评估指标（校正后）
         metrics_out = {}
         distribution_out = {}
         for col in PLOT_FEATURE_COLUMNS:
@@ -961,9 +998,9 @@ def predict(test_codes):
             
             evaluate_feature_metrics(col, history_series, prediction_series, metrics_out, distribution_out)
 
-        # 保存偏置校正和评估指标
-        if distribution_out:
-            save_bias_corrections(symbol_code, model_mode, distribution_out, smoothing=0.5)
+        # 保存偏置校正和评估指标（保存"未校正"预测的偏差）
+        if distribution_out_raw:
+            save_bias_corrections(symbol_code, model_mode, distribution_out_raw, smoothing=0.5)
         if metrics_out:
             output_dir = Path("output")
             output_dir.mkdir(exist_ok=True)
@@ -1345,8 +1382,10 @@ def _compute_all_stock_biases():
         for i, code in enumerate(stock_codes):
             try:
                 print(f"[BIAS] [{i+1}/{len(stock_codes)}] 计算 {code} 偏置...")
+                # __file__ = src/stock_prediction/train.py, parents[2] = 项目根目录
+                predict_script = Path(__file__).resolve().parents[2] / "scripts" / "predict.py"
                 cmd = [
-                    sys.executable, str(Path(__file__).resolve().parent.parent / "scripts" / "predict.py"),
+                    sys.executable, str(predict_script),
                     "--model", model_mode.lower(),
                     "--test_code", code,
                     "--predict_days", str(pd_val),
@@ -1368,7 +1407,7 @@ def main():
     global args
     global last_loss, test_model, model, total_test_length, lr_scheduler, drop_last
     global criterion, optimizer, model_mode, save_path, device, last_save_time
-    global lo_list
+    global lo_list, PKL, cnname
     
     # 解析命令行参数（仅在作为脚本执行时）
     args = parser.parse_args()
@@ -1396,6 +1435,7 @@ def main():
     # 解析参数
     mode = args.mode
     model_mode = args.model.upper()
+    cnname = args.test_code or "generic"  # 图表文件名用股票代码标识
     
     # 如果是训练模式，清空符号标准化映射
     if mode == "train":
