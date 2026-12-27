@@ -25,12 +25,10 @@ logs/
 *.log
 .DS_Store
 
-# 模型权重产物（保留目录结构）
-models/*/model.pt
-models/*/lgbm_models.pkl
-models/*/*.pt
-models/*/*.pkl
-
-# 原始抓取缓存 CSV（保留 stock_catalog.json 与 metadata*.json）
-data/raw/*.csv
-data/raw/**/*.csv
+# 模型权重产物与原始抓取 CSV（按需追踪并推送至仓库）
+# models/*/model.pt
+# models/*/lgbm_models.pkl
+# models/*/*.pt
+# models/*/*.pkl
+# data/raw/*.csv
+# data/raw/**/*.csv
