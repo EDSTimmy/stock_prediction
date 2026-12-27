@@ -1,0 +1,62 @@
+{
+  "weights": {
+    "bigru_attn": 0.1021,
+    "catboost": 0.1612,
+    "itransformer": 0.03,
+    "lightgbm": 0.3018,
+    "patchtst": 0.03,
+    "xgboost": 0.3749
+  },
+  "members": {
+    "lightgbm": "lightgbm_60m_multi_20261227_004507",
+    "xgboost": "xgboost_60m_multi_20261227_004520",
+    "catboost": "catboost_60m_multi_20261227_004549",
+    "patchtst": "patchtst_60m_multi_20261227_004706",
+    "itransformer": "itransformer_60m_multi_20261227_004936",
+    "bigru_attn": "bigru_attn_60m_multi_20261227_005248"
+  },
+  "stacking_meta": {
+    "member_names": [
+      "bigru_attn",
+      "catboost",
+      "itransformer",
+      "lightgbm",
+      "patchtst",
+      "xgboost"
+    ],
+    "weights": {
+      "bigru_attn": 0.1021,
+      "catboost": 0.1612,
+      "itransformer": 0.03,
+      "lightgbm": 0.3018,
+      "patchtst": 0.03,
+      "xgboost": 0.3749
+    },
+    "shrinkage": [
+      1.225
+    ],
+    "calibrators": [
+      {
+        "coef": [
+          -0.197685,
+          0.462601,
+          -0.131134,
+          0.755974,
+          -0.189925,
+          1.042144,
+          0.162619,
+          -0.45893,
+          0.076041,
+          0.009128,
+          -0.208023,
+          0.332863
+        ],
+        "intercept": -0.987838,
+        "active": true
+      }
+    ],
+    "thresholds": [
+      0.465
+    ]
+  }
+}

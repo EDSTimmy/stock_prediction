@@ -1,46 +1,107 @@
-training:
-  scheduler_type: none   # none|step|plateau
-  scheduler_step_size: 10
-  scheduler_gamma: 0.1
-  early_stopping_patience: 5
-  early_stopping_min_delta: 0.0001
-  seed: 42
-# config.yaml 示例
-train_pkl_path: ./pkl_handle/train.pkl
-png_path: ./png
-model_path: ./models
-batch_size: 32
-epoch: 5       #训练周期，数据越大，训练时间越长，机器性能好的话可以设置的大一点
-api: tencent    # 数据源: auto(自动fallback), tencent, akshare
-days_before: 480 #获取480天前的数据（约1.5年）
-time_interval: 5 #只能取1,5,15,30,60  代表：1分钟，5分钟.......间隔的股票数据
-stock_code: 603777
+# QuantLab 统一配置文件 (v5.0 多周期科研版)
+# 所有路径均相对于项目根目录解析，可通过环境变量覆盖
+
+paths:
+  data_dir: ./data
+  raw_dir: ./data/raw
+  models_dir: ./models
+  stock_list: ./config/stock_list.txt
+  stock_catalog: ./data/stock_catalog.json
+  metadata: ./data/metadata.json
+  logs_dir: ./logs
+
+data:
+  market_index: "000300.SH"   # 沪深300指数（日线大盘环境基准因子）
+  default_timeframe: "1d"     # 实证：1d 在低换手扣 0.20% 真实成本下净收益与 RankIC 最强；60m 为超低 MAPE 辅助周期
+  supported_timeframes:
+    - "15m"
+    - "30m"
+    - "60m"
+    - "1d"
+  timeframe_lookback_years:
+    "1d": 5
+    "60m": 3
+    "30m": 2
+    "15m": 1.5
+  lookback_years: 5
+  min_bars: 200
+  source_priority:
+    - baostock
+    - tencent
+    - akshare
+  request_timeout: 20
+  request_retries: 2
+  continuity_tol: 0.01
+
 features:
-  target_mode: log_return
-  return_kind: log
-  return_lag: 1
-  difference_order: 1
-  price_columns: ["close", "open"]
-  difference_columns: ["close", "pct_change"]
-  volatility_columns: ["pct_change", "change", "vol"]
-  sliding_windows:
-    - size: 5
-      stride: 1
-      agg: mean
-    - size: 20
-      stride: 5
-      agg: std
-  external_sources:
-    - name: macro
-      path: ./config/external/macro_sample.csv
-      join_on: trade_date
-      forward_fill: true
-      weight: 1.0
-      domain: macro
-  multi_stock: true
-  window_ensemble_ops: ["mean", "std"]
-  align_holiday: true
-  enable_direction_label: true
-  enable_symbol_normalization: false  # 禁用符号级归一化，避免重复标准化
-  use_symbol_embedding: true
-  symbol_embedding_dim: 16
+  seq_len: 40
+  horizon: 5
+  warmup_bars: 60
+  clip_value: 8.0
+
+split:
+  train_ratio: 0.72
+  val_ratio: 0.14             # 剩余 0.14 为样本外测试集
+
+training:
+  seed: 42
+  epochs: 40
+  batch_size: 256
+  lr: 0.0005
+  weight_decay: 0.01
+  early_stopping_patience: 10
+  grad_clip_norm: 1.0
+  ema_decay: 0.995
+  warmup_epochs: 3
+  use_gpu: true
+  use_amp: true
+  loss_weights:
+    smooth_l1: 1.0
+    ic: 0.45
+    quantile: 0.35
+    direction: 0.30
+    diff: 0.15
+
+models:
+  patchtst:
+    d_model: 128
+    nhead: 4
+    num_layers: 3
+    dropout: 0.25
+  itransformer:
+    d_model: 96
+    nhead: 4
+    num_layers: 2
+    dropout: 0.25
+  bigru_attn:
+    hidden_size: 112
+    num_layers: 2
+    nhead: 4
+    dropout: 0.25
+  lightgbm:
+    n_estimators: 900
+    learning_rate: 0.025
+    max_depth: 6
+    num_leaves: 31
+    subsample: 0.8
+    colsample_bytree: 0.55
+    reg_alpha: 1.5
+    reg_lambda: 5.0
+    min_child_samples: 60
+    early_stopping_rounds: 50
+  xgboost:
+    n_estimators: 900
+    learning_rate: 0.025
+    max_depth: 5
+    subsample: 0.8
+    colsample_bytree: 0.55
+    reg_alpha: 1.5
+    reg_lambda: 5.0
+    min_child_weight: 20
+    early_stopping_rounds: 50
+  catboost:
+    iterations: 900
+    learning_rate: 0.03
+    depth: 6
+    l2_leaf_reg: 5.0
+    early_stopping_rounds: 50

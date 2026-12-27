@@ -1,0 +1,18 @@
+[project]
+name = "quant-lab"
+version = "4.0.0"
+description = "A-share daily quantitative forecasting workstation with GPU deep learning and Material Design 3 UI"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "backend", "scripts", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]

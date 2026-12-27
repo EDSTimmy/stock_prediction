@@ -1,49 +1,46 @@
-# 股票预测项目一键任务入口 (Makefile)
-# 用法: make <target>  例如: make run
+.PHONY: help setup fmt lint test fetch train diversity build run ci
 
-PYTHON := C:/Users/Administrator/AppData/Local/Microsoft/WindowsApps/python3.10.exe
-
-.PHONY: help run frontend data preprocess train test ci clean
+ENV_NAME ?= stock_prediction
+TF ?= 1d
+MODELS ?= patchtst,itransformer,bigru_attn,lightgbm,xgboost,catboost,ensemble
+MM := micromamba run -n $(ENV_NAME)
 
 help:
-	@echo "股票预测项目 Makefile"
-	@echo ""
-	@echo "  make run        启动 Gradio 前端 (http://127.0.0.1:7860)"
-	@echo "  make frontend   同上 (别名)"
-	@echo "  make data       获取最新股票数据"
-	@echo "  make preprocess 数据预处理 CSV -> PKL"
-	@echo "  make train      训练 LSTM 500 轮 5 步预测 (GPU)"
-	@echo "  make test       运行测试套件"
-	@echo "  make ci         lint + test"
-	@echo "  make clean      清理 __pycache__"
+	@echo "QuantLab v5.0 常用命令："
+	@echo "  make setup      创建/更新 stock_prediction GPU 环境与前端依赖"
+	@echo "  make fetch      抓取 50 只龙头股 + 沪深 300 真实历史数据（TF=1d/60m/30m/15m）"
+	@echo "  make train      使用 GPU 训练 6+1 异构模型（TF=$(TF)）"
+	@echo "  make diversity  检验多只不同行业股票的预测差异度（TF=$(TF)）"
+	@echo "  make lint       运行 ruff 静态检查"
+	@echo "  make test       运行 pytest 单元测试与覆盖率统计"
+	@echo "  make build      构建 Material Design 3 前端 dist 产物"
+	@echo "  make run        启动 QuantLab 一体化 Web 服务 (http://127.0.0.1:8000)"
+	@echo "  make ci         执行 lint + test + build"
 
-# 启动 Gradio 前端
-run:
-	$(PYTHON) scripts/gradio_app.py
+setup:
+	micromamba create -y -n $(ENV_NAME) -c conda-forge python=3.11 pip || true
+	$(MM) pip install --extra-index-url https://download.pytorch.org/whl/cu124 -r requirements.txt
+	cd frontend && npm install
 
-frontend:
-	$(PYTHON) scripts/gradio_app.py
+lint:
+	$(MM) ruff check src backend scripts tests
 
-# 获取最新股票数据
-data:
-	$(PYTHON) scripts/getdata.py
-
-# 数据预处理
-preprocess:
-	$(PYTHON) scripts/data_preprocess.py
-
-# 训练 LSTM 500 轮 5 步预测 (GPU)
-train:
-	$(PYTHON) scripts/train.py --mode train --model lstm --pkl 1 --epoch 500 --predict_days 5
-
-# 运行测试套件
 test:
-	$(PYTHON) -m pytest
+	$(MM) pytest --cov=src/quant_lab --cov-report=term-missing -q
 
-# 本地 CI: 测试
-ci: test
+fetch:
+	$(MM) python scripts/cli.py fetch --timeframe $(TF) --refresh-catalog
 
-# 清理缓存
-clean:
-	@find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
-	@echo "cleaned"
+train:
+	$(MM) python scripts/cli.py train --timeframe $(TF) --models $(MODELS) --epochs 40
+
+diversity:
+	$(MM) python scripts/cli.py eval-diversity --timeframe $(TF)
+
+build:
+	cd frontend && npm run build
+
+run:
+	bash scripts/start.sh
+
+ci: lint test build

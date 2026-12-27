@@ -1,44 +1,36 @@
-# === 产出物（每次运行生成，不入库） ===
-output/
-pkl_handle/
-png/
-stock_handle/
-stock_data/
-
-# === 原始行情数据（体积大，不入库） ===
-stock_daily/*.csv
-# 保留目录结构
-!stock_daily/.gitkeep
-
-# === Python ===
+# Python
 __pycache__/
-# 显式忽略 src 下的字节码缓存
-src/stock_prediction/__pycache__/
-*.pyc
+*.py[cod]
 *.pyo
 *.egg-info/
-dist/
-build/
-.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
 
-# === 环境 ===
+# 环境与密钥
 .env
-.venv/
-venv/
-*.conda/
+.env.*
+!.env.example
 
-# === IDE ===
-.vscode/
-.idea/
-*.swp
-*.swo
+# 前端
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
 
-# === 系统文件 ===
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# === 临时文件 ===
+# 运行日志与临时文件
+logs/
 *.log
-loss.txt
-test_codes.txt
+.DS_Store
+
+# 模型权重产物（保留目录结构）
+models/*/model.pt
+models/*/lgbm_models.pkl
+models/*/*.pt
+models/*/*.pkl
+
+# 原始抓取缓存 CSV（保留 stock_catalog.json 与 metadata*.json）
+data/raw/*.csv
+data/raw/**/*.csv

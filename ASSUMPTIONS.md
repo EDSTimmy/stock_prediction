@@ -1,31 +1,24 @@
-# 假设与权衡
+# ASSUMPTIONS.md | 关键假设与工程权衡 (v5.0)
 
-- Python 版本保持在 3.10 及以上，可使用 `match-case`、类型联合等语法。
-- 默认在 `conda activate stock_prediction` 环境内运行，依赖统一由 `requirements.txt` 锁定。
-- 暂时保留 `init.py` 中的全局常量、队列与设备设定，后续重构再拆分为模块化配置。
-- `feature_engineering.py` 假设行情数据包含 `trade_date`（八位字符串）与 `ts_code` 字段，外生特征放在 `config/external/` 并需在 `config/config.yaml` 的 `features.external_sources` 白名单显式启用。
-- 默认窗口特征维度为 30（`INPUT_DIMENSION=30`），特征工程自动补齐或截断；新增模型需确保输入列数匹配。
-- 训练/对比绘图假定数据按日期倒序存储（最新样本在顶部），直接截取即可与模型输出对齐。
-- `Trainer` 假设批量数据结构为 `(inputs, targets)`，遇到 `None` 批次会跳过；训练曲线基于批次级损失。
-- `metrics.py` 假设 `y_true`、`y_pred` 为数值数组，可计算 RMSE/MAPE/VaR/CVaR 等指标；VaR/CVaR 默认分位点 5%。
-- 股票嵌入容量默认 4096，可通过 `SYMBOL_EMBED_MAX` 调整；嵌入维度由 `features.symbol_embedding_dim` 控制。
-- `HybridLoss` 默认激活振幅/极值/均值/收益约束：`volatility_weight=0.12`、`extreme_weight=0.02`、`mean_weight=0.05`、`return_weight=0.08`，如需关闭可在训练脚本中设置为 0。
-- `branch_config` 支持 bool/float/dict 三种形式；当提供 `{"enabled": bool, "weight": float}` 时会转换为门控先验（log-scale），默认权重为 1。
-- Hybrid 门控温度通过软正则控制，如需固定可在训练脚本中手动调整。
+本文档记录 QuantLab v5.0 研究与重构过程中的关键设计假设与取舍。
 
-## Symbol Embedding 一致性假设（2025-10-20）
-- 训练与推理必须使用一致的 symbol embedding 配置；若训练阶段启用 `use_symbol_embedding`，推理阶段必须提供有效的 `symbol_index`，以保证输入维度一致（原始特征 + 嵌入维度）。
-- Symbol 映射由训练数据动态构建，假设训练数据覆盖所有推理股票；缺失股票默认映射到 ID 0，可能影响嵌入质量。
-- 若加载旧模型需要调整输入维度，会随机初始化新增权重，预测精度可能下降，建议重新训练。
+## 1. 数据与时间粒度
+- **双周期定位**：经 `1d / 60m / 30m` 实证对比与摩擦成本测算，确立 **「日线 `1d` 主波段策略 + 小时线 `60m` 择时参考」** 方案；`30m` 已出现负 MAPE Skill 与负 IC，叠加 `T+1` 和 `20 bps` 双边成本后无法盈利，`15m` 仅保留原始抓取数据作研究存档。
+- **三源容错优先级**：沪深个股优先使用 `BaoStock`（前复权 + 换手/`peTTM`/`pbMRQ` + 分钟线），接口滞后或北交所标的回退/拼接 `Tencent` 前复权 API，最后兜底 `Akshare`。跨源拼接校验重叠收盘价误差 ≤ `1%`。
+- **扩展股票池**：扩展至 **50 只跨 10 行业高流动性沪深 300/500 龙头股** + 沪深 300 基准指数 (`000300.SH`)。
+- **未来时间槽位推演**：日线跳过周末工作日顺延（未内嵌法定节假日日历）；小时线精确映射 A 股交易槽位 `10:30 / 11:30 / 14:00 / 15:00`（跳过午休与周末）。
 
-## 归一化一致性假设（2025-10-21 更新）
-- 训练与推理必须共用同一套归一化统计：`Stock_Data(mode=0)` 计算的 `mean_list/std_list` 会在推理前自动加载，确保反归一化尺度一致。
-- 模型保存的 `*_norm_params*.json` 会包含 `per_symbol` 映射（键为零填充 6 位的 `ts_code`），推理阶段优先按该映射加载；若缺失才回退全局统计。
-- `config.yaml` 的 `enable_symbol_normalization` 保持为 `false`，避免特征工程与 `Stock_Data` 重复标准化导致尺度错误。
-- `scripts/verify_normalization.py` 已支持 `--stock_code/--ts_code` 与 `--norm_file` 参数，可对指定股票进行训练/测试/持久化三方校验。
-- Hybrid 模型使用自适应配置，按样本量自动选择 tiny/small/medium/large/full，避免小样本过拟合；也可通过 `--hybrid_size` 手动覆盖。
-- 训练结束的自检目标：`contrast_lines()` 复现训练阶段 RMSE < 5%，并确保 `scripts/verify_normalization.py` 针对目标股票校验通过。
+## 2. 特征工程与防前视泄露
+- **63 维严格因果无量纲特征**：禁止绝对价格直入模型，包含收益/加速/反转、K 线形态、均线乖离/斜率、量比与 `shift(1)` 同时间量比 `tod_vol_ratio`、技术摆动指标、日内微观结构、严格 `shift(1)` 前一日日线上下文（`d_*`），以及同时间戳横截面排名与行业/大盘超额 Alpha。
+- **剔除零填充跨频因子**：消融实验表明将仅覆盖 2 年的 `30m→1d` 聚合因子补零拼入 5 年日线会引发协变量偏移（IC `0.0723 → 0.0503`），故默认 63 维不包含该组特征；`compute_intraday_to_daily_factors` 保留为独立已测试工具函数。
+- **严格切分与仅训练集拟合**：按全局唯一时间戳排序划分 `Train / Val / Test`（保留 `gap = horizon`），`RobustFeatureScaler.fit_2d` 仅在 `Train` 拟合。
 
-## 工具与脚本假设（2025-10-22）
-- 新增 `scripts/analyze_predictions.py` 用于批量诊断 png/test、png/predict 中的 CSV，默认阈值 `std_ratio<0.8`、`|bias|>0.5`。
-- 诊断输出依赖 `distribution_report`，脚本要求 CSV 提供 `Date`、`Actual`、`Forecast` 三列。
+## 3. 交易成本与回测假设
+- **保守双边 `20 bps` 成本**：买入 `7.5 bps`（佣金 `2.5` + 滑点 `5.0`）、卖出 `12.5 bps`（印花税 `5.0` + 佣金 `2.5` + 滑点 `5.0`），并强制执行 A 股 **`T+1`**（买入次日方可卖出）。
+- **低换手定期逆波动率调仓**：默认 `top_k=8, rebal_every=5, inv_vol_weight=True`，并关闭滞后 `MA20/MA60` 大盘过滤（`use_regime_filter=False`，实证其在 A 股 V 型反转中大幅拖累收益）。
+- **未建模项**：回测未模拟一字涨跌停无法成交、停牌冻结与大额冲击成本，历史净收益仅供学术研究对比。
+
+## 4. 模型、去雷同与内存约束
+- **6+1 异构集成与双分支防交叉**：深度模型采用 `RevIN` 实例归一化 + 原始末步分支 + `Softplus` 防交叉分位数头；`Stacking` 在验证集尾部以 `SLSQP` 联合优化权重、收缩系数及 `LogisticRegression` 方向校准。
+- **低内存硬约束**：开发机为 `15 GiB RAM / 0B swap`，因此强制使用 `LazyWindowDataset` 延迟切片、`float32` 2D 直算 `6×C=378` 表格特征、树模型限线程 `n_jobs=8`、逐模型释放内存与显存，确保峰值 `VmRSS < 4 GB`。
+- **研究定位**：不包含任何实盘或模拟交易执行脚本。

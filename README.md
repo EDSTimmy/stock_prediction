@@ -1,209 +1,82 @@
-﻿# stock_prediction
+﻿# QuantLab · A 股多周期量化研究与预测工作台 (v5.0)
 
-A PyTorch-based stock price prediction project covering the full workflow from data collection, preprocessing, model training, to inference. The project focuses on multi-scale hybrid models (TemporalHybridNet) and PTFT + Variational SSM combinations.
+基于 **50 只沪深 300/500 跨 10 行业核心龙头股**真实前复权多周期数据（`1d / 60m / 30m / 15m`），采用 **63 维严格因果零泄露特征 + 低内存零拷贝滑窗架构 + 6+1 异构模型（GPU 深度学习 + 三大 GBDT + Stacking 校准融合）+ 真实 A 股双边 `20 bps` 费滑点与 `T+1` 净收益回测**，并提供遵循 **Material Design 3（`m3.material.io/develop/web`）** 规范的交互式 Web 工作台。
 
-## Features
-- **Market Data Collection**: Supports tushare, akshare, and yfinance as data sources.
-- **Data Preprocessing**: Aggregates daily CSVs into `pkl_handle/train.pkl`, supports repeated loading.
-- **Feature Engineering**: Automatically generates log returns, differences, macro/industry/sentiment exogenous variables, supports per-symbol normalization and stock embedding.
-- **Model Training**: Unified entry, supports LSTM, Transformer, TemporalHybridNet, PTFT_VSSM, Diffusion, Graph, etc., with built-in trainer and early stopping.
-- **Inference**: Consistent feature processing and embedding as in training, outputs prediction charts and metrics.
-- **Evaluation Metrics**: Automatically collects RMSE, MAPE, quantile coverage, VaR, CVaR, etc., and saves results to `output/metrics_*.json`.
-- **Technical Indicators**: Built-in MACD, KDJ, DMI, ATR, and more.
+> 说明：本项目仅用于数据抓取、模型训练、回测评估与未来走势预测研究，不包含任何实盘或模拟交易执行脚本。完整研究过程、多周期对比与消融实验见 [docs/research_report.md](docs/research_report.md)。
 
-## Normalization Parameters
-- When saving models, writes `*_norm_params*.json` (includes mean_list, std_list, show_list, name_list).
-- If global mean/std is missing, automatically computes from `pkl_handle/train.pkl`.
-- test()/predict() will load the corresponding norm_params file before loading weights to ensure consistent denormalization.
+## 核心亮点
 
-## Quick Start
+- **双周期实证定位**：经 `1d / 60m / 30m` 系统对比（`30m` 负 Skill 淘汰），确立 **「日线 `1d` 主波段策略 + 小时线 `60m` 择时参考」** 方案。
+- **三源容错多周期引擎**：覆盖沪/深/北交所，按 `BaoStock → 腾讯 API → Akshare` 自动容错与复权一致性（≤1%）校验；内置 50 只龙头股 + 沪深 300 基准指数 + **5,570 只全市场 A 股目录**。
+- **63 维零泄露因果特征 & 多股去雷同**：全部 `1d` / `60m` 模型通过 `test_leakage_audit.py`（`diff == 0.0`），多股成对平均相关系数降至 `0.1135 ~ 0.2772`（远低于 `0.70`）。
+- **低内存零拷贝训练**：针对 `15 GiB RAM / 0B swap` 环境重构 `LazyWindowDataset` 与 2D 直算表格特征，峰值 `VmRSS` 稳定在 `3.43 GB`（`1d`）/ `3.76 GB`（`60m`）。
+- **真实扣费净收益可视化**：`OverviewPage` 支持查看扣双边 `20 bps` 成本 + 严格 `T+1` 后的 `Net / Gross / Benchmark` 净值曲线、超额收益与夏普比率 KPI。
+
+## 快速开始（≤ 3 条命令）
+
 ```bash
-conda activate stock_prediction
-pip install -r requirements.txt
-python scripts/train.py --mode train --model ptft_vssm --pkl 1 --epoch 2
-python scripts/predict.py --model ptft_vssm --test_code 000001
+# 1. 启动一体化 Web 服务（自动托管构建后的 M3 前端，默认端口 8000）
+bash scripts/start.sh
+
+# 2. 浏览器访问
+# http://127.0.0.1:8000
+
+# （可选）开发热更新模式（后端 8000 + Vite 前端 5173）
+bash scripts/start.sh --dev
 ```
-For first-time use, run:
+
+## 实测表现（50 只龙头股 · 63 维因果特征 · 6+1 异构模型）
+
+### `1d` 主波段周期（`L=40, H=5`，Naive MAPE `2.6484%`，基准 `-4.20%`，扣双边 `20 bps` + `T+1`）
+
+| 模型 | 设备 / 耗时 | MAPE (Skill) | DA (Top-30%) | IC / RankIC | PICP | 多股相关 | 净收益 (超额) | 夏普 / MDD |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`Ensemble (Stacking)`** | Hybrid / `238.2s` | **`2.6360%` (`+0.466%`)** | `52.61%` (`53.35%`) | **`0.0715`** / `0.0859` | **`79.91%`** | `0.1790` | **`+11.40%` (`+15.60%`)** | **`1.023`** / `-11.50%` |
+| `PatchTST v2` | RTX 4060 / `41.8s` | `2.6420%` (`+0.238%`) | `52.43%` (`54.44%`) | `0.0680` / `0.0675` | `74.60%` | `0.2772` | `+10.36%` (`+14.56%`) | `0.939` / `-13.89%` |
+| `CatBoost (MAE)` | CPU / `51.4s` | `2.6384%` (`+0.378%`) | `52.72%` (`55.75%`) | `0.0675` / `0.0903` | `75.61%` | `0.1830` | `+9.16%` (`+13.36%`) | `0.797` / `-14.12%` |
+| `XGBoost (CUDA)` | RTX 4060 / `21.6s` | `2.6381%` (`+0.386%`) | `52.34%` (`56.02%`) | `0.0632` / `0.0884` | `75.63%` | `0.1327` | `+8.03%` (`+12.23%`) | `0.800` / `-17.46%` |
+| `iTransformer` | RTX 4060 / `43.4s` | `2.6636%` (`-0.576%`) | `52.84%` (`53.95%`) | `0.0463` / `0.0496` | `75.99%` | **`0.1135`** | `+7.60%` (`+11.80%`) | `0.749` / `-15.02%` |
+| `LightGBM (L1)` | CPU / `26.7s` | `2.6370%` (`+0.427%`) | **`53.22%` (`56.05%`)** | `0.0669` / **`0.0907`** | `75.07%` | `0.1230` | `+3.19%` (`+7.39%`) | `0.371` / **`-11.05%`** |
+| `BiGRU-TCN-Attn` | RTX 4060 / `53.3s` | `2.6713%` (`-0.866%`) | `52.44%` (`55.30%`) | `0.0381` / `0.0377` | `93.64%` | `0.2362` | `+0.87%` (`+5.07%`) | `0.164` / `-14.49%` |
+
+### `60m` 日内择时参考（`L=48, H=1`，Naive MAPE `0.6194%`，20,500 测试样本）
+
+- **`Ensemble (Stacking)`**：MAPE `0.6180%`（Skill `+0.231%`）、**DA `51.68%`**（Top-30% `52.96%`）、**IC `0.0791`**、RankIC `0.0763`、**PICP `80.05%`**、多股相关 `0.2255`。
+
+## 目录结构
+
+```
+.
+├─ config/             # config.yaml 与 50 只跨 10 行业核心股池 stock_list.txt
+├─ data/               # raw/{1d,60m,30m,15m}/*.csv、metadata_*.json、stock_catalog.json
+├─ models/             # 1d 与 60m 共 14 个模型快照（manifest.json、scaler.json、权重）
+├─ src/quant_lab/      # 核心量化包（data / features / models / training / inference）
+├─ backend/            # FastAPI 服务与 SSE 实时流
+├─ frontend/           # React + Vite + @material/web + ECharts (M3 工作台)
+├─ scripts/            # cli.py、optimize_alpha.py、research_benchmark.py、start.sh
+├─ tests/              # 33 项 pytest 单元测试/零泄露审计/端到端测试（覆盖率 85%）
+└─ docs/               # research_report.md / system_design.md / user_guide.md / agent_report.md
+```
+
+## 常用任务 (`Makefile`)
+
 ```bash
-python scripts/getdata.py --api akshare --code 000001.SZ
-python scripts/data_preprocess.py --pklname train.pkl
+make fetch TF=1d      # 抓取 50 只龙头股 + 沪深 300 真实前复权数据（支持 1d/60m/30m/15m）
+make train TF=1d      # 使用 GPU + 低内存模式训练 6+1 异构模型
+make diversity TF=1d  # 检验 5 只不同行业股票未来预测轨迹差异度
+make ci               # 一键执行 ruff lint + pytest（85% 覆盖率）+ 前端 build
 ```
 
-## Directory Structure
-```
-project-root/
-├─ src/stock_prediction/      # Core code
-├─ scripts/                   # CLI scripts
-├─ tests/                     # Test cases
-├─ docs/                      # Documentation
-├─ models/                    # Trained models
-├─ stock_daily/               # Raw market data
-├─ pkl_handle/                # Preprocessed queues
-└─ CHANGELOG.md               # Change log
-```
+## 环境要求与文档
 
-## Supported Models
-| Argument        | Structure                        | Scenario                |
-| -------------- | -------------------------------- | ----------------------- |
-| lstm           | 3-layer LSTM                     | Baseline                |
-| attention_lstm | LSTM + Attention                 | Key time segments       |
-| bilstm         | Bidirectional LSTM               | Enhanced context        |
-| tcn            | Temporal Convolutional Network   | Local patterns          |
-| multibranch    | Dual-branch LSTM                 | Multi-feature families  |
-| transformer    | Custom Transformer               | Long sequences          |
-| cnnlstm        | CNN + LSTM + Attention           | Multi-step prediction   |
-| hybrid         | Conv/GRU + PTFT/VSSM/Diff/Graph  | Multimodal fusion       |
-| ptft_vssm      | PTFT + Variational SSM           | Probabilistic forecast  |
-| diffusion      | DiffusionForecaster              | Scenario generation     |
-| graph          | GraphTemporalModel               | Multi-asset modeling    |
-
-## Common Commands
-```bash
-python scripts/getdata.py --api akshare --code 000001.SZ
-python scripts/data_preprocess.py --pklname train.pkl
-python scripts/train.py --mode train --model transformer --epoch 2
-python scripts/predict.py --model transformer --test_code 000001 --predict_days 3
-pytest -q
-```
-
-## Testing & Quality
-- pytest covers feature engineering, regime adaptation, stock embedding, etc.
-- Run `pytest -q` before commit; use ruff/black/mypy as needed.
-
-## Documentation Index
-- docs/system_design.md: Architecture & decisions
-- docs/model_strategy.md: Model design & recommendations
-- docs/user_guide.md: CLI/module usage
-- docs/maintenance.md: Structure changes & fixes
-
-## FAQ
-| Issue                        | Solution                                                      |
-| ---------------------------- | ------------------------------------------------------------- |
-| queue.Queue deserialization  | Python 3.13+ attribute change, fallback provided, re-gen pkl   |
-| SystemExit on import         | CLI now uses default args, can be imported directly            |
-| AMP warning on CPU           | Auto fallback, can be ignored                                 |
-| Model save blocking          | Now saves state_dict and moves to CPU                         |
-| Empty norm param file        | Run python scripts/fix_norm_params.py, new models auto-patch   |
-| 30 vs 46 dim mismatch        | Symbol index unified, ensure *_Model_args.json is loaded       |
-
-## Contribution Guide
-1. Add new models in `src/stock_prediction/models/` and register entry.
-2. Update tests and docs accordingly.
-3. Follow PEP8 + type hints, run pytest before commit.
-
-## Tips for Viewing Chinese (Windows)
-- In cmd, run `chcp 65001` to switch to UTF-8 and avoid garbled text.
-- Use VS Code Markdown preview for best results.
-
----
-For more background and future plans, see docs/model_strategy.md and docs/system_design.md.
-- docs/user_guide.md：命令行/模块用法├─ stock_daily/              # 原始行情数据
-
-- docs/maintenance.md：结构调整与修复记录├─ pkl_handle/               # 预处理后的队列文件
-
-└─ CHANGELOG.md              # 变更记录
-
-## 常见问题```
-
-| 问题 | 解决方式 |
-
-| ---- | -------- |## 支持模型 (`--model`)
-
-| queue.Queue 反序列化报错 | Python 3.13+ 属性变更，已兜底，必要时重生成 train.pkl || 参数 | 结构概述 | 场景 |
-
-| 导入触发 SystemExit | CLI 已改为默认参数对象，可直接导入 || ---- | -------- | ---- |
-
-| CPU 模式 AMP 提示 | 自动降级，可忽略 || `lstm` | 3 层 LSTM + 全连接 | 基线验证 |
-
-| 模型保存阻塞 | 已改为保存 state_dict 并迁移到 CPU || `attention_lstm` | LSTM + 注意力 | 关注关键时间片段 |
-
-| 归一化参数文件为空 | 对历史模型执行 python scripts/fix_norm_params.py，新模型自动回填 || `bilstm` | 双向 LSTM | 加强上下文建模 |
-
-| 推理时 30 vs 46 维度不匹配 | 已统一注入 symbol 索引，确保 predict/test 读取 *_Model_args.json || `tcn` | 时序卷积网络 | 捕捉局部模式 |
-
-| `multibranch` | 价格/指标双分支 LSTM | 面向多特征族 |
-
-## 贡献指南| `transformer` | 自定义 Transformer 编解码结构 | 长序列建模 |
-
-1. 新增模型请在 src/stock_prediction/models/ 实现，并注册入口。| `cnnlstm` | CNN + LSTM + Attention | 多步预测（需 `predict_days` > 0）|
-
-2. 同步更新测试和文档。| `hybrid` | Hybrid Aggregator（卷积/GRU + PTFT/VSSM/Diffusion/Graph 总线）| 多模态特征融合 |
-
-3. 遵循 PEP8+类型注释，提交前请运行 pytest。| `ptft_vssm` | PTFT + Variational SSM 双轨组合 | 概率预测与风险评估 |
-
-| `diffusion` | DiffusionForecaster（扩散式去噪解码） | 情景生成、尾部风险分析 |
-
-## 查看中文的小贴士（Windows）| `graph` | GraphTemporalModel（自适应图结构） | 多资产关联建模 |
-
-- cmd 下可先执行：`chcp 65001` 切换到 UTF-8，避免乱码。
-
-- 建议在 VS Code 预览 Markdown。批量对比可执行 `scripts\run_all_models.bat`（默认运行训练+测试模式）。
-
-
-
----## 特征工程配置
-
-更多背景与未来计划请见 docs/model_strategy.md、docs/system_design.md。- 所有特征加工策略由 `config/config.yaml` 的 `features` 节定义：
-
-  - `target_mode=log_return`、`return_kind=log`：默认对收盘价生成对数收益率标签。
-  - `difference_columns`、`volatility_columns`：控制差分与滑动窗口统计字段。
-  - `external_sources`：白名单式引入宏观/行业/舆情 CSV，按 `trade_date` 对齐并支持前向填充。
-  - `multi_stock: true`：默认在多股票场景聚合训练样本，自动生成方向标签。
-- 若自定义外生特征，保持日期列为八位字符串（如 `20241203`），并放置在 `config/external/` 下即可。
-
-## 常用命令
-```bash
-# 抓取行情
-python scripts/getdata.py --api akshare --code 000001.SZ
-
-# 数据预处理
-python scripts/data_preprocess.py --pklname train.pkl
-
-# 训练示例
-python scripts/train.py --mode train --model transformer --epoch 2
-
-# 推理示例
-python scripts/predict.py --model transformer --test_code 000001 --predict_days 3
-
-# 运行测试
-pytest -q
-
-# 查看训练指标（训练后自动生成）
-type output\metrics_*.json
-```
-
-## 测试与质量
-- `pytest`：覆盖特征工程、Regime 自适应以及股票嵌入相关单元测试（Diffusion/Graph/Hybrid/PTFT 等），当前 30+ 项均通过。
-- 建议在提交前执行 `pytest -q`，并按需运行 `ruff` / `black` / `mypy`。
-- 暴露 `create_predictor()` 帮助脚本或测试快速构造推理器。
-
-## 文档索引
-- `docs/system_design.md`：架构拓扑与关键决策
-- `docs/model_strategy.md`：模型方案设计与推荐组合
-- `docs/user_guide.md`：命令行/模块用法、运维与多模型测试
-- `docs/maintenance.md`：结构调整、修复记录与改进建议
+- 必须使用 `stock_prediction` 环境（Python 3.11 + PyTorch CUDA）：`micromamba activate stock_prediction`。
+- 详见 [docs/research_report.md](docs/research_report.md)、[docs/system_design.md](docs/system_design.md)、[docs/user_guide.md](docs/user_guide.md)、[ASSUMPTIONS.md](ASSUMPTIONS.md)、[docs/agent_report.md](docs/agent_report.md)。
 
 ## 常见问题
-| 问题 | 原因 | 解决方式 |
-| ---- | ---- | -------- |
-| `queue.Queue` 反序列化报错 | Python 3.13+ 属性变更 | 已在 `common.ensure_queue_compatibility()` 兜底；必要时重新生成 `train.pkl` |
-| 导入触发 `SystemExit` | CLI 在导入阶段解析命令行参数 | `predict.py` / `train.py` 已改为默认参数对象，可直接导入 |
-| CPU 模式出现 AMP 提示 | GradScaler 默认针对 CUDA | 推理与训练会自动降级，可忽略或关闭 AMP |
-| 模型保存阻塞 | weight_norm 与深拷贝冲突 | `thread_save_model` 已改为保存 state_dict 并迁移到 CPU |
-| 归一化参数文件为空（旧模型） | 早期版本未保存/计算 mean/std | 对历史模型执行一次 `python scripts\fix_norm_params.py`；新训练的模型在保存时会自动从 PKL 回填并写出 `*_norm_params*.json` |
-| 推理时 30 vs 46 维度不匹配 | 启用 symbol embedding 后需要 `_symbol_index` | 训练/测试/推理已统一在数据管线中注入 symbol 索引；确保 predict/test 读取到了 `*_Model_args.json` 以复现训练配置 |
 
-## 贡献指南
-1. 新增模型请在 `src/stock_prediction/models/` 中实现，并在训练/推理入口注册。
-2. 同步更新测试（`tests/test_models.py`）与文档（尤其是 `docs/model_strategy.md`、`CHANGELOG.md`）。
-3. 遵循编码规范（PEP8 + 类型注释），提交前请运行 `pytest`。
-
-## 查看中文的小贴士（Windows）
-- 在 cmd 窗口中可先执行：`chcp 65001` 切换到 UTF-8 代码页，避免中文显示为乱码。
-- 建议在 VS Code 中查看 Markdown（预览自动使用 UTF-8）。
-
----
-更多背景与未来计划，请参阅 `docs/model_strategy.md` 与 `docs/system_design.md`。
-| `cnnlstm` | CNN + LSTM + Attention | 多步预测（需 `predict_days` > 0）|
-
-| `hybrid` | Hybrid Aggregator（卷积/GRU + PTFT/VSSM/Diffusion/Graph 总线）| 多模态特征融合 |
+| 问题 | 解决方式 |
+| :--- | :--- |
+| `stock_prediction` 环境激活报错 | 执行 `make setup` 创建并安装 CUDA 依赖，或确认 `micromamba` 已加入 `PATH` |
+| 部分北交所代码 BaoStock 拉不到 | 系统已自动切换为 `腾讯接口 → Akshare` |
+| 担心低内存机器训练被 OOM 杀死 | v5.0 已默认启用 `LazyWindowDataset` 与 `n_jobs=8`，避免全量 3D 物化 |
+| 前端修改后页面未更新 | 运行 `bash scripts/start.sh --build` 重新打包 `frontend/dist`，或使用 `--dev` 模式 |
